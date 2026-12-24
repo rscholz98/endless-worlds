@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Worlds</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23ffb25c'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body class="titled">
+  <canvas id="view" aria-label="Star system"></canvas>
+  <div id="labels"></div>
+
+  <header id="bar">
+    <button data-act="view" id="view-button" type="button">Star map</button>
+    <dl id="stock"></dl>
+    <div id="clock">
+      <span id="day"></span>
+      <button data-act="speed" data-n="0" type="button">Pause</button>
+      <button data-act="speed" data-n="1" type="button">1×</button>
+      <button data-act="speed" data-n="4" type="button">4×</button>
+    </div>
+  </header>
+  <aside id="panel"></aside>
+  <ol id="log" aria-live="polite"></ol>
+  <div id="hint" role="status" hidden></div>
+
+  <main id="title">
+    <h1>Worlds</h1>
+    <p>One small sun, a handful of worlds, and a great deal of dark.</p>
+    <div class="row">
+      <button data-act="continue" id="continue" type="button" hidden>Continue</button>
+      <button data-act="new" type="button">New universe</button>
+    </div>
+    <p id="fatal" hidden></p>
+  </main>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

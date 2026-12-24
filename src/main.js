@@ -51,8 +51,12 @@ resize();
 
 // ---- session -------------------------------------------------------------
 let state, system, galaxy;
+let portraits = []; // a small picture of each world in the open system
 let inGalaxy = false, starId = 0, selected = null; // selected: body index, or null for the star itself
-let speed = 1, partial = 0, sending = null, hintUntil = 0, playing = false;
+let speed = 1, partial = 0, hintUntil = 0, playing = false;
+let order = null; // waiting for a star on the map: { mode: 'send', from, ships } | { mode: 'rally', from } | { mode: 'redirect', fleet }
+let listing = false; // the panel shows all fleets
+let picked = {}; // ships chosen for the next fleet; types not listed go in full
 let flight = null; // camera move in progress
 
 function load() {
@@ -69,9 +73,10 @@ function save() {
 addEventListener('pagehide', save);
 
 function begin(next) {
-  state = G.addTapping(next);
+  state = G.migrate(next);
   partial = 0;
-  sending = null;
+  order = null;
+  listing = false;
   galaxy?.dispose();
   if (galaxy) scene.remove(galaxy.group);
   galaxy = new GalaxyView(state);
@@ -81,6 +86,7 @@ function begin(next) {
 
 function openStar(id) {
   starId = id;
+  picked = {};
   buildSystem();
   setView(false);
 }
@@ -88,8 +94,9 @@ function openStar(id) {
 function buildSystem() {
   if (system) { scene.remove(system.group); system.dispose(); }
   system = new SystemView(star());
-  scene.add(system.group);
   system.update(state.day + partial, 0, state.empires, camera, null, innerHeight);
+  portraits = system.portraits(renderer);
+  scene.add(system.group);
 }
 
 function setView(map) {
@@ -98,6 +105,7 @@ function setView(map) {
   system.group.visible = !map;
   selected = null;
   flight = null;
+  $('panel').scrollTop = 0;
   $('view-button').textContent = map ? 'Back to system' : 'Star map';
   $('labels').replaceChildren();
   labels.clear();
@@ -116,15 +124,23 @@ function setView(map) {
 
 const targetPos = () => (inGalaxy ? galaxy.positions[starId] : selected === null ? new THREE.Vector3() : system.positions[selected]);
 
+const managing = () => playing && !inGalaxy && selected !== null && !order && !listing && !state.over;
+
 function focus(index) {
   selected = index;
+  listing = false;
+  $('panel').scrollTop = 0;
+  draw(); // first, so the menu's picture window exists to be measured
   const r = index === null ? state.stars[starId].radius : state.stars[starId].bodies[index].radius;
   controls.minDistance = 0.01;
   // Come in from the side so the line between day and night is in view.
   const p = targetPos(), dir = index === null ? new THREE.Vector3(0.4, 0.22, 0.9) : p.clone().negate().normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.95).add(new THREE.Vector3(0, 0.22, 0));
   const ringed = index !== null && state.stars[starId].bodies[index].ring;
-  flight = { t: 0, from: camera.position.clone().sub(p), look: controls.target.clone().sub(p), to: dir.normalize().multiplyScalar(r * (ringed ? 8.5 : 5)), min: r * 1.25 };
-  draw();
+  // A managed world is sized to its picture window: `fill` is its diameter as a share of the screen height.
+  const win = index !== null && $('manage').querySelector('.portrait')?.getBoundingClientRect();
+  const fill = win ? (Math.min(win.width, win.height) * (ringed ? 0.34 : 0.62)) / innerHeight : 0;
+  const far = win ? r / Math.sin(Math.atan(fill * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))) : r * 5;
+  flight = { t: 0, from: camera.position.clone().sub(p), look: controls.target.clone().sub(p), to: dir.normalize().multiplyScalar(far), min: r * 1.25 };
 }
 
 // ---- actions ---------------------------------------------------------------
@@ -136,40 +152,72 @@ function hint(text, ms = 2600) {
 const attempt = (problem) => { if (problem) hint(problem); draw(); };
 
 function chooseStar(id) {
-  if (sending) {
-    const from = state.stars[sending.from], to = state.stars[id], ships = Math.min(sending.ships, from.ships[ME]);
-    const problem = G.sendFleet(state, from, to, ships, ME);
-    if (!problem) { hint(`Fleet of ${ships} left for ${to.name}, ${G.jumpDays(from, to)} days`); sending = null; }
-    else hint(problem);
-  }
+  if (id !== starId) picked = {};
   starId = id;
+  listing = false;
   draw();
 }
+
+/** Ask for a destination on the star map. */
+function ask(next) {
+  order = next;
+  listing = false;
+  if (!inGalaxy) setView(true);
+  hint('Choose a star. Esc cancels.', 1e9);
+  draw();
+}
+function endOrder() { order = null; $('hint').hidden = true; }
+
+function confirmOrder() {
+  const to = star(), from = state.stars[order.from], fleet = state.fleets.find((f) => f.id === order.fleet);
+  const problem = order.mode === 'send' ? G.sendFleet(state, from, to, order.ships, ME)
+    : order.mode === 'rally' ? G.setRally(from, to, ME)
+      : fleet ? G.redirect(state, fleet, to, ME) : 'That fleet has arrived';
+  if (problem && (fleet || order.mode !== 'redirect')) return attempt(problem);
+  const text = problem ?? (order.mode === 'rally' ? `New ships from ${from.name} will go to ${to.name}` : `Fleet on its way to ${to.name}`);
+  endOrder();
+  hint(text);
+  draw();
+}
+
+const chosenShips = () => Object.fromEntries(Object.entries(star().ships[ME]).map(([k, n]) => [k, Math.min(n, picked[k] ?? n)]));
 
 const actions = {
   new: () => { begin(G.newGame(Math.floor(Math.random() * 2 ** 31))); play(); },
   continue: () => play(),
-  view: () => { sending = null; $('hint').hidden = true; if (inGalaxy) openStar(starId); else setView(true); },
+  view: () => { endOrder(); listing = false; if (inGalaxy) openStar(starId); else setView(true); },
+  fleets: () => { endOrder(); listing = !listing; $('panel').scrollTop = 0; draw(); },
   speed: (d) => { speed = Number(d.n); draw(); },
   star: (d) => chooseStar(Number(d.n)),
+  goto: (d) => { endOrder(); listing = false; openStar(Number(d.n)); },
   body: (d) => focus(d.n === '' ? null : Number(d.n)),
   settle: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME)),
+  land: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME, true)),
   upgrade: (d) => attempt(G.upgrade(state, star().bodies[d.n], ME)),
+  raise: (d) => attempt(G.raise(state, star().bodies[selected], d.n, ME)),
   tap: (d) => attempt(G.setTap(star(), Number(d.n), ME)),
-  build: (d) => attempt(G.buildShips(state, star(), ME, Number(d.n))),
-  send: (d) => {
-    sending = { from: starId, ships: Number(d.n) };
-    if (!inGalaxy) setView(true);
-    hint(`Choose a destination for ${d.n} ship${d.n === '1' ? '' : 's'}. Esc cancels.`, 1e9);
-    draw();
-  },
+  build: (d) => { const [type, n] = d.n.split(' '); attempt(G.buildShips(state, star().bodies[selected], ME, type, Number(n))); },
+  send: () => ask({ mode: 'send', from: starId, ships: chosenShips() }),
+  rally: () => ask({ mode: 'rally', from: starId }),
+  unrally: () => attempt(G.setRally(star(), null, ME)),
+  redirect: (d) => ask({ mode: 'redirect', fleet: Number(d.n) }),
+  back: (d) => { const f = state.fleets.find((x) => x.id === Number(d.n)); attempt(f ? G.redirect(state, f, state.stars[f.from], ME) : 'That fleet has arrived'); },
+  confirm: confirmOrder,
+  cancel: () => { endOrder(); draw(); },
 };
+$('panel').addEventListener('input', (e) => {
+  const { n } = e.target.dataset;
+  picked[n] = Number(e.target.value);
+  e.target.nextElementSibling.textContent = `${picked[n]} of ${e.target.max}`;
+});
+$('panel').addEventListener('change', () => draw());
 const star = () => state.stars[starId];
 
 function play() {
   playing = true;
   document.body.classList.remove('titled');
   speed = 1;
+  for (const k of [...Object.keys(G.BUILDINGS), ...Object.keys(G.SHIPS)]) new Image().src = `art/${k}.webp`; // warm the menu pictures
   save();
   draw();
 }
@@ -177,15 +225,16 @@ function play() {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   held = false; // the click has landed, so the panel may redraw
-  if (b) actions[b.dataset.act](b.dataset);
+  if (b && b.tagName === 'BUTTON') actions[b.dataset.act](b.dataset);
 });
 addEventListener('keydown', (e) => {
   if (!playing) return;
   if (e.key === 'Escape') {
-    if (sending) { sending = null; $('hint').hidden = true; draw(); } else if (!inGalaxy) focus(null);
+    if (order) actions.cancel(); else if (listing) actions.fleets(); else if (!inGalaxy) focus(null);
   }
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); actions.speed({ n: speed ? 0 : 1 }); }
   if (e.key === 'm') actions.view();
+  if (e.key === 'f') actions.fleets();
 });
 
 // Click a world directly. A drag that turns the camera is not a click.
@@ -196,7 +245,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (!playing || inGalaxy || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
   ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
   const hit = ray.intersectObjects([system.sun, ...system.worlds.map((w) => w.mesh)], false)[0];
-  if (hit) focus(hit.object.userData.body ?? null);
+  const body = hit && (hit.object.userData.body ?? null);
+  if (hit && body !== selected) focus(body);
 });
 
 // ---- interface -------------------------------------------------------------
@@ -205,37 +255,108 @@ const rate = (n) => `+${n.toFixed(1)}`;
 const cost = (c) => Object.entries(c).map(([k, v]) => `${v} ${k}`).join(', ');
 const owner = (e) => (e === null ? 'Unclaimed' : state.empires[e].name);
 const list = (names) => new Intl.ListFormat('en').format(names);
+const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
+const fleetText = (ships) => list(Object.entries(ships).filter(([, n]) => n).map(([k, n]) => `${n} ${G.SHIPS[k].name.toLowerCase()}${n === 1 ? '' : 's'}`));
+const art = (name) => `<img src="art/${name}.webp" alt="" width="960" height="540" decoding="sync">`;
+const chip = (e) => (e === null ? '' : `<i class="chip" style="background:${state.empires[e].color}"></i>`);
+/** A picture row that is one button: title, what it does, the terms, and why not if it is refused. */
+const opt = (name, n, picture, title, does, terms, problem) =>
+  `<button class="opt" type="button" data-act="${name}" data-n="${n}" ${problem ? 'disabled' : ''}>${picture}<span><b>${title}</b><small>${does}</small><small>${terms}</small>${problem ? `<small class="no">${problem}</small>` : ''}</span></button>`;
 const act = (name, n, title, sub, problem) =>
   `<button class="act" type="button" data-act="${name}" data-n="${n}" ${problem ? 'disabled' : ''}>${title}<small>${problem ?? sub}</small></button>`;
 
-function bodyPanel(b, i) {
+function worldFacts(b) {
   const t = TYPES[b.type], y = G.yieldOf(b.owner === null ? { ...b, level: 1, pop: 0 } : b);
-  const facts = [['Held by', owner(b.owner)]];
+  const facts = [['Held by', chip(b.owner) + owner(b.owner)]];
   if (b.owner !== null) {
     facts.push(['Development', `${b.level} of ${G.MAX_LEVEL}`], ['Defence', `${num(b.def)} of ${G.maxDef(b)}`]);
     if (t.habitable) facts.push(['Population', `${b.pop.toFixed(1)} million`]);
   }
   for (const k of ['credits', 'ore', 'fuel']) if (y[k] > 0) facts.push([`${k[0].toUpperCase()}${k.slice(1)} a day`, rate(y[k])]);
-  let html = `<h2>${b.name}</h2><p>${t.label}${b.parent === null ? '' : ', moon'}. ${t.habitable ? 'Habitable.' : 'Not habitable: outpost only.'}</p>
-    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-  if (b.owner === null) {
-    const c = G.settleCost(b);
-    html += act('settle', i, t.habitable ? 'Found a colony' : 'Build an outpost', cost(c), G.canSettle(star(), b, ME) ?? G.shortfall(state, ME, c));
-  } else if (b.owner === ME) {
-    const c = G.upgradeCost(b), full = b.level >= G.MAX_LEVEL;
-    html += act('upgrade', i, 'Develop', cost(c), full ? 'Fully developed' : G.shortfall(state, ME, c));
+  return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+}
+
+/** The full menu of one world: the live planet and its figures, its building slots, its shipyard. */
+function manageView(b, i) {
+  const s = star(), t = TYPES[b.type], n = s.bodies.length, prev = s.bodies[(i + n - 1) % n], next = s.bodies[(i + 1) % n];
+  return `<div class="first"><div class="portrait"><small>Drag to turn, scroll to zoom</small>${state.log[0] ? `<small>Day ${state.log[0].day}: ${state.log[0].text}</small>` : ''}</div><div class="about">
+      ${flareText(s)}<h1>${b.name}</h1><p>${t.label}${b.parent === null ? '' : ', moon'}. ${t.habitable ? 'Habitable.' : 'Not habitable: outpost only.'}</p>${worldFacts(b)}
+      <div class="row"><button type="button" data-act="body" data-n="${(i + n - 1) % n}">Previous world<small>${prev.name}</small></button><button type="button" data-act="body" data-n="${(i + 1) % n}">Next world<small>${next.name}</small></button></div>
+      <button class="act" type="button" data-act="body" data-n="">Back to ${s.name}<small>Esc</small></button></div></div>
+    <div class="col">${b.owner === null ? settleColumn(b, i) : slotColumn(b, i)}</div>
+    <div class="col">${yardColumn(b)}</div>`;
+}
+
+const progress = (left, total, label) => `<progress max="${total}" value="${total - left}" aria-label="${label}"></progress>`;
+const card = (picture, title, line, extra = '') => `<div class="card">${picture}<div><b>${title}</b><small>${line}</small>${extra}</div></div>`;
+
+function slotColumn(b, i) {
+  const mine = b.owner === ME, work = b.work, building = work && work.what !== 'level';
+  let html = `<h2>Buildings<small>${b.buildings.length} of ${b.level} slot${b.level === 1 ? '' : 's'} used</small></h2>`;
+  for (let k = 0; k < G.MAX_LEVEL; k++) {
+    const id = b.buildings[k], it = G.BUILDINGS[id];
+    if (id) html += card(art(id), it.name, `<span class="ok">Built</span> ${it.does}`);
+    else if (k >= b.level) {
+      // A locked slot opens with the next development level; only the first one offers it.
+      const c = G.upgradeCost(b), left = work && work.at - state.day;
+      if (k > b.level || !mine) html += `<div class="card slot"><div><b>Locked slot</b><small>Opens at development ${k + 1}</small></div></div>`;
+      else if (work?.what === 'level') html += `<div class="card slot"><div><b>Developing to level ${k + 1}</b><small><span class="hot">Working</span> ${days(left)} left</small>${progress(left, G.DEVELOP_DAYS, 'Development')}</div></div>`;
+      else html += `<div class="card slot"><div><b>Locked slot</b><small>Development ${k + 1} opens it and raises this world's output</small>
+        ${act('upgrade', i, 'Develop', `${cost(c)}, ${days(G.DEVELOP_DAYS)}`, work ? 'Builders are busy' : G.shortfall(state, ME, c))}</div></div>`;
+    } else if (building && k === b.buildings.length) {
+      const left = work.at - state.day, w = G.BUILDINGS[work.what];
+      html += card(art(work.what), w.name, `<span class="hot">Building</span> ${days(left)} left`, progress(left, w.days, w.name));
+    } else if (!mine || work) html += `<div class="card slot"><div><b>Free slot</b><small>${mine ? 'Builders are busy' : 'Nothing built here'}</small></div></div>`;
+    else html += `<div class="card slot"><div><b>Free slot</b><small>Choose what to build</small></div>${Object.entries(G.BUILDINGS)
+      .filter(([key, o]) => !b.buildings.includes(key) && (!o.people || TYPES[b.type].habitable))
+      .map(([key, o]) => opt('raise', key, art(key), o.name, o.does, `${cost(o.cost)}, ${days(o.days)}`, G.shortfall(state, ME, o.cost))).join('')}</div>`;
   }
   return html;
 }
 
+function settleColumn(b, i) {
+  const s = star(), t = TYPES[b.type], c = G.settleCost(b);
+  let html = '<h2>Settle this world</h2>';
+  if (s.ships[ME].colony) html += opt('land', i, art('colony'), 'Land a colony ship', 'Its people found the first settlement', 'Uses up the ship', G.canSettle(s, b, ME, true));
+  if (G.holds(s, ME)) html += opt('settle', i, `<img class="sq" src="${portraits[i]}" alt="" width="128" height="128">`, t.habitable ? 'Found a colony' : 'Build an outpost', 'Settlers come from your worlds in this system', cost(c), G.canSettle(s, b, ME) ?? G.shortfall(state, ME, c));
+  if (!s.ships[ME].colony && !G.holds(s, ME)) html += `<div class="card slot">${art('colony')}<div><b>Out of reach</b><small>You hold no world in this system. Build a colony ship in a shipyard and send it here.</small></div></div>`;
+  return html + `<p>${t.habitable ? 'People live here, pay credits and can crew a shipyard.' : 'Nobody can live here. An outpost digs ore and fuel.'} A settled world starts with one building slot.</p>`;
+}
+
+/** The warning of a coming eruption, the same sentence wherever the star is shown. */
+function flareText(s) {
+  if (!s.flare) return '';
+  const hit = G.inPath(s).map((i) => s.bodies[i].name), left = s.flare.at - state.day;
+  const ships = G.count(s.ships[ME]) && G.inPath(s).includes(G.anchorage(s, ME)) ? ' Your fleet is in its path: send it away or shield its world.' : '';
+  return `<p class="alarm">Eruption in ${days(left)}. ${hit.length ? `It will strike ${list(hit)}.` : 'It will miss every world.'}${ships}</p>`;
+}
+
+function yardColumn(b) {
+  const s = star(), t = TYPES[b.type], here = G.count(s.ships[ME]);
+  const orbit = `<h2>In orbit at ${s.name}</h2><p>${here ? fleetText(s.ships[ME]) : 'None of your ships'}</p>${here ? act('body', '', 'Command the fleet', 'Split it and send it from the star view') : ''}`;
+  if (b.owner !== ME && b.owner !== null) {
+    const foe = G.opposition(s, ME);
+    return `<h2>Held by ${owner(b.owner)}</h2><dl class="facts"><dt>Enemy guns in this system</dt><dd>${num(foe.guns)}</dd><dt>Enemy defences</dt><dd>${num(foe.defence)}</dd></dl>
+      <p>Warships fight its fleet, siege ships break its defences. Send them here from the star view.</p>${orbit}${here ? '' : act('body', '', `Back to ${s.name}`, 'Send ships here from another system')}`;
+  }
+  if (b.owner !== ME) return `<h2>Shipyard</h2><div class="card slot">${art('yard')}<div><b>Nobody builds here yet</b><small>Ships are built in a shipyard on one of your own habitable worlds.</small></div></div>${orbit}`;
+  if (!b.buildings.includes('yard')) return `<h2>Shipyard</h2><div class="card slot">${art('yard')}<div><b>No shipyard here</b><small>${t.habitable ? 'Build one in a free building slot to make ships on this world.' : 'Shipyards need a habitable world.'}</small></div></div>${orbit}`;
+  let html = '<h2>Shipyard</h2>';
+  for (const [type, o] of Object.entries(G.SHIPS)) {
+    const sizes = type === 'war' ? [1, 5] : [1], no = (k) => G.canBuild(b, ME, type, k) ?? G.shortfall(state, ME, G.shipCost(type, k));
+    html += `<div class="ship">${art(type)}<span><b>${o.name}</b><small>${o.does}</small><small>${cost(o.cost)}, ${days(o.days)}</small>${no(1) ? `<small class="no">${no(1)}</small>` : ''}</span>
+      <span class="buy">${sizes.map((k) => `<button type="button" data-act="build" data-n="${type} ${k}" ${no(k) ? 'disabled' : ''} aria-label="Build ${k} ${o.name.toLowerCase()}${k > 1 ? 's' : ''}">Build${k > 1 ? ` ${k}` : ''}</button>`).join('')}</span></div>`;
+  }
+  const q = b.queue, shown = q.slice(0, 10);
+  html += `<h2>In the yard<small>${q.length ? `${q.length} ordered, all done in ${days(q.reduce((sum, x) => sum + x.left, 0))}` : 'Idle'}</small></h2>`;
+  html += q.length ? `<ol class="queue">${shown.map((x, k) => `<li>${art(x.type)}<small>${k ? G.SHIPS[x.type].name : `${days(x.left)} left`}</small></li>`).join('')}${q.length > shown.length ? `<li class="more">and ${q.length - shown.length} more</li>` : ''}</ol>`
+    : '<p>Ordered ships leave the yard one after another and join the fleet in orbit.</p>';
+  return html + orbit;
+}
+
 function tapPanel(s) {
   if (s.died !== null) return `<p class="alarm">Went nova on day ${s.died}. It no longer counts toward victory.</p>`;
-  let html = '';
-  if (s.flare) {
-    const hit = G.inPath(s).map((i) => s.bodies[i].name), days = s.flare.at - state.day;
-    const ships = s.ships[ME] && G.inPath(s).includes(G.anchorage(s, ME)) ? ' Your fleet is in its path: send it away.' : '';
-    html += `<p class="alarm">Eruption in ${days} day${days === 1 ? '' : 's'}. ${hit.length ? `It will strike ${list(hit)}.` : 'It will miss every world.'}${ships}</p>`;
-  }
+  let html = flareText(s);
   const no = G.canTap(s, ME);
   html += '<h3>Tap the star</h3><div class="row">' + G.TAPS.map((t, i) => {
     const y = G.tapYield(s, i).ore;
@@ -245,42 +366,99 @@ function tapPanel(s) {
 }
 
 function starPanel() {
-  const s = star(), n = s.ships[ME];
+  const s = star(), mine = s.ships[ME], n = G.count(mine);
   let html = `<h2>${s.name}</h2><p>${s.died === null ? `${s.label}, ${num(s.temp)} K` : 'Dead star'}</p><dl class="facts"><dt>Worlds held</dt><dd>${s.bodies.filter((b) => b.owner === ME).length} of ${s.bodies.length}</dd>`;
-  state.empires.forEach((e, i) => { if (s.ships[i]) html += `<dt>${i === ME ? 'Your ships' : `${e.name} ships`}</dt><dd>${s.ships[i]}</dd>`; });
+  state.empires.forEach((e, i) => { if (i !== ME && G.count(s.ships[i])) html += `<dt>${e.name}</dt><dd>${fleetText(s.ships[i])}</dd>`; });
   if (s.died === null) html += `<dt>Stability</dt><dd>${Math.ceil(s.stability)}%</dd>`;
-  html += '</dl>' + tapPanel(s);
-  if (!G.canBuild(s, ME)) html += [1, 5].map((k) => act('build', k, `Build ${k} ship${k > 1 ? 's' : ''}`, cost(G.shipCost(k)), G.shortfall(state, ME, G.shipCost(k)))).join('');
+  html += '</dl>';
+  // Every world with its live picture; choosing one opens its menu.
+  if (!inGalaxy) html += `<h3>Worlds</h3>${s.bodies.map((b, i) => {
+    const status = b.owner !== ME ? (b.owner === null ? 'Free' : owner(b.owner))
+      : b.work ? `${b.work.what === 'level' ? 'Developing' : `Building ${G.BUILDINGS[b.work.what].name.toLowerCase()}`}, ${days(b.work.at - state.day)}`
+        : b.queue.length ? `Shipyard: ${b.queue.length} ordered` : `${b.buildings.length} of ${b.level} slot${b.level === 1 ? '' : 's'} used`;
+    return `<button class="opt world" type="button" data-act="body" data-n="${i}"><img src="${portraits[i]}" alt="" width="128" height="128"><span><b>${b.name}</b><small>${chip(b.owner)}${status} · ${TYPES[b.type].label}${b.parent === null ? '' : ', moon'}</small></span></button>`;
+  }).join('')}`;
   if (n) {
-    const sizes = [...new Set([1, Math.ceil(n / 2), n])];
-    html += `<h3>Send a fleet</h3><div class="row">${sizes.map((k) => `<button type="button" data-act="send" data-n="${k}" aria-label="Send ${k} ships">${k}</button>`).join('')}</div>`;
+    // Sliders, so that fifty ships are as quick to split as five.
+    html += `<h3>Your fleet here</h3>${Object.entries(mine).filter(([, k]) => k).map(([k, have]) => {
+      const take = Math.min(have, picked[k] ?? have);
+      return `<label class="pick">${art(k)}<span>${G.SHIPS[k].name}s</span><input type="range" min="0" max="${have}" value="${take}" data-act="pick" data-n="${k}"><output>${take} of ${have}</output></label>`;
+    }).join('')}`;
+    html += act('send', '', 'Send these ships', 'Choose a destination', G.count(chosenShips()) ? null : 'Choose at least one ship');
   }
-  if (sending && sending.from !== s.id) html += `<p>${G.jumpDays(state.stars[sending.from], s)} days away</p>`;
-  if (inGalaxy) html += act('view', '', 'Go to this system', `${s.bodies.length} worlds and moons`);
+  if (s.bodies.some((b) => b.owner === ME && b.buildings.includes('yard'))) html += s.rally === null ? act('rally', '', 'Set a rally point', 'New ships fly there by themselves') : act('unrally', '', `Rally point: ${state.stars[s.rally].name}`, 'Select to clear');
+  html += tapPanel(s);
+  if (inGalaxy) return html + act('view', '', 'Go to this system', `${s.bodies.length} worlds and moons`);
   return html;
 }
 
-let panelHtml = '', held = false;
-$('panel').addEventListener('pointerdown', () => { held = true; });
+/** The order being given, against the star now selected. */
+function orderPanel() {
+  const to = star(), fleet = state.fleets.find((f) => f.id === order.fleet), from = state.stars[order.from];
+  if (order.mode === 'redirect' && !fleet) return `<h2>Fleet arrived</h2>${act('cancel', '', 'Close', '')}`;
+  const title = order.mode === 'rally' ? `Rally point for ${from.name}` : order.mode === 'send' ? `Send ${fleetText(order.ships)}` : `Redirect ${fleetText(fleet.ships)}`;
+  const same = order.mode === 'redirect' ? to.id === fleet.to : to === from;
+  if (same) return `<h2>${title}</h2><p>Choose a star on the map.</p>${act('cancel', '', 'Cancel', 'Esc')}`;
+  const start = fleet ? G.fleetPos(state, fleet) : from, ships = fleet?.ships ?? order.ships;
+  const foe = G.opposition(to, ME), free = to.bodies.filter((b) => b.owner === null).length, r = G.ruler(to);
+  let html = `<h2>${title}</h2><p>To ${to.name}</p><dl class="facts"><dt>Arrives in</dt><dd>${days(Math.max(1, G.jumpDays(start, to)))}</dd>`;
+  let problem = null;
+  if (ships) { const fuel = G.jumpFuel(start, to, ships); html += `<dt>Fuel</dt><dd>${fuel}</dd>`; problem = G.shortfall(state, ME, { fuel }); }
+  html += `<dt>Held by</dt><dd>${r === null ? (to.bodies.some((b) => b.owner !== null) ? 'Contested' : 'Nobody') : owner(r)}</dd><dt>Free worlds</dt><dd>${free}</dd>`;
+  if (foe.guns) html += `<dt>Enemy ships</dt><dd>${num(foe.guns)} guns</dd>`;
+  if (foe.defence) html += `<dt>Enemy defences</dt><dd>${num(foe.defence)}</dd>`;
+  if (ships && (foe.guns || foe.defence)) html += `<dt>Your ships</dt><dd>${num(ships.war * G.SHIPS.war.guns + ships.siege * G.SHIPS.siege.guns)} guns</dd>`;
+  html += '</dl>';
+  if (to.flare) html += `<p class="alarm">Eruption there in ${days(to.flare.at - state.day)}</p>`;
+  return html + act('confirm', '', order.mode === 'rally' ? 'Set rally point' : 'Go', order.mode === 'rally' ? 'Each jump costs fuel' : 'Give the order', problem) + act('cancel', '', 'Cancel', 'Esc');
+}
+
+function fleetsPanel() {
+  const moving = state.fleets.filter((f) => f.owner === ME).sort((a, b) => a.arrives - b.arrives), based = state.stars.filter((s) => G.count(s.ships[ME]));
+  let html = '<h2>Fleets</h2>';
+  if (!moving.length && !based.length) html += '<p>No ships yet. Build them on a world with a shipyard.</p>';
+  if (moving.length) html += '<h3>Under way</h3>' + moving.map((f) => `<div class="fleet">${art(['colony', 'siege', 'war'].find((k) => f.ships[k]))}<p>${fleetText(f.ships)} to ${state.stars[f.to].name}, ${days(f.arrives - state.day)}</p><div class="row">
+    <button type="button" data-act="redirect" data-n="${f.id}">Redirect</button>${f.to === f.from ? '' : `<button type="button" data-act="back" data-n="${f.id}">Turn back<small>${G.jumpFuel(G.fleetPos(state, f), state.stars[f.from], f.ships)} fuel</small></button>`}</div></div>`).join('');
+  if (based.length) html += '<h3>In orbit</h3>' + based.map((s) => opt('goto', s.id, art(['colony', 'siege', 'war'].find((k) => s.ships[ME][k])), s.name, fleetText(s.ships[ME]), s.flare ? 'Eruption coming' : 'In orbit')).join('');
+  return html;
+}
+
+let held = false;
+const shown = new Map(); // what each menu last drew
+for (const id of ['panel', 'manage']) $(id).addEventListener('pointerdown', () => { held = true; });
 addEventListener('pointerup', () => setTimeout(() => { held = false; }));
+
+/** Put html into a menu, keeping keyboard focus and scroll where they were. */
+function fill(el, html) {
+  // Replacing a button between press and release would swallow the click.
+  if (html === shown.get(el) || (held && el.contains(document.activeElement))) return;
+  const f = document.activeElement?.closest?.(`#${el.id} [data-act]`)?.dataset;
+  const tops = [...el.querySelectorAll('.col, .about')].map((c) => c.scrollTop);
+  el.innerHTML = html;
+  shown.set(el, html);
+  el.querySelectorAll('.col, .about').forEach((c, k) => { c.scrollTop = tops[k] ?? 0; });
+  if (f) el.querySelector(`[data-act="${f.act}"][data-n="${f.n}"]`)?.focus();
+}
 
 function draw() {
   if (!playing) return;
   const me = state.empires[ME], inc = G.income(state, ME);
   $('stock').innerHTML = ['credits', 'ore', 'fuel'].map((k) => `<div><dt>${k[0].toUpperCase()}${k.slice(1)}</dt><dd>${num(me[k])} <small>${rate(inc[k])}</small></dd></div>`).join('')
     + `<div><dt>Systems</dt><dd>${G.ruled(state, ME)} <small>of ${Math.ceil(state.stars.length * G.WIN_SHARE)} to win</small></dd></div>`;
+  $('fleets-button').setAttribute('aria-pressed', listing);
   $('day').textContent = `Day ${state.day}`;
   for (const b of $('clock').querySelectorAll('button')) b.setAttribute('aria-pressed', Number(b.dataset.n) === speed);
   $('log').innerHTML = state.log.slice(0, 5).map((l) => `<li>Day ${l.day}: ${l.text}</li>`).join('');
 
-  let html = selected === null || inGalaxy ? starPanel() : bodyPanel(star().bodies[selected], selected);
-  if (state.over) html = `<h2>${state.over === 'won' ? 'The stars are yours' : 'Your light has gone out'}</h2><p>Day ${state.day}</p>${act('new', '', 'New universe', 'Start again')}`;
-  // Replacing a button between press and release would swallow the click.
-  if (html === panelHtml || (held && $('panel').contains(document.activeElement))) return;
-  const f = document.activeElement?.closest?.('#panel [data-act]')?.dataset;
-  const key = f && `#panel [data-act="${f.act}"][data-n="${f.n}"]`;
-  $('panel').innerHTML = panelHtml = html;
-  if (key) $('panel').querySelector(key)?.focus();
+  const open = managing(), was = !$('manage').hidden;
+  document.body.classList.toggle('managing', open);
+  $('manage').hidden = !open;
+  if (open) {
+    if (!was) shown.delete($('manage')); // a fresh menu starts at the top
+    return fill($('manage'), manageView(star().bodies[selected], selected));
+  }
+  fill($('panel'), state.over ? `<h2>${state.over === 'won' ? 'The stars are yours' : 'Your light has gone out'}</h2><p>Day ${state.day}</p>${act('new', '', 'New universe', 'Start again')}`
+    : order ? orderPanel() : listing ? fleetsPanel() : starPanel());
 }
 
 const labels = new Map(), v = new THREE.Vector3();
@@ -317,11 +495,11 @@ function hidden(p, i) {
 function drawLabels() {
   if (inGalaxy) {
     for (const s of state.stars) {
-      const r = G.ruler(s), ships = s.ships[ME] ? ` · ${s.ships[ME]}` : '';
+      const r = G.ruler(s), ships = G.count(s.ships[ME]) ? ` · ${G.count(s.ships[ME])}` : '';
       label(s.id, galaxy.positions[s.id], s.name + ships + (s.died === null && s.stability < 70 ? ` · ${Math.ceil(s.stability)}% stable` : '') + (s.flare && r === ME ? ', erupting' : ''), r === null ? null : state.empires[r].color, s.id === starId, 'star', s.id);
     }
     for (const [key, el] of labels) if (typeof key === 'object' && !state.fleets.includes(key)) { el.remove(); labels.delete(key); }
-    for (const f of state.fleets) label(f, galaxy.fleetAt.get(f), `▲ ${f.ships}`, state.empires[f.owner].color, false, null, null, -9);
+    for (const f of state.fleets) label(f, galaxy.fleetAt.get(f), `▲ ${G.count(f.ships)}`, state.empires[f.owner].color, false, null, null, -9);
     return;
   }
   const bodies = star().bodies, px = innerHeight * camera.projectionMatrix.elements[5] * 0.5;
@@ -335,6 +513,7 @@ function drawLabels() {
 
 // ---- loop --------------------------------------------------------------------
 let last = performance.now();
+const shift = [0, 0]; // how far the view is pushed off centre, in pixels
 function frame(now) {
   requestAnimationFrame(frame);
   if (!playing && now - last < 30) return; // the title screen barely moves: 30 fps is plenty
@@ -374,6 +553,13 @@ function frame(now) {
     controls.target.add(v);
     camera.position.add(v);
   }
+  // A managed world sits in the menu's picture window, not at the centre of the screen.
+  const win = managing() && $('manage').querySelector('.portrait')?.getBoundingClientRect();
+  const goal = win ? [innerWidth / 2 - (win.left + win.width / 2), innerHeight / 2 - (win.top + win.height / 2)] : [0, 0];
+  const ease = instant ? 1 : 1 - Math.exp(-dt * 7);
+  shift[0] += (goal[0] - shift[0]) * ease;
+  shift[1] += (goal[1] - shift[1]) * ease;
+  if (Math.abs(shift[0]) + Math.abs(shift[1]) > 0.5) camera.setViewOffset(innerWidth, innerHeight, shift[0], shift[1], innerWidth, innerHeight); else camera.clearViewOffset();
   controls.update();
   const gap = camera.position.distanceTo(controls.target);
   camera.near = inGalaxy ? 1 : Math.max(0.005, gap * 0.03);

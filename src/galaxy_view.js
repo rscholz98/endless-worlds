@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { blackbody, dispose } from './system_view.js';
 import { points } from './sky.js';
+import { fleetPos } from './game.js';
 
 export class GalaxyView {
   constructor(state) {
@@ -29,8 +30,7 @@ export class GalaxyView {
 
     const pos = [], col = [];
     for (const f of state.fleets) {
-      const a = this.positions[f.from], b = this.positions[f.to];
-      const at = a.clone().lerp(b, Math.min(1, (day - f.departed) / (f.arrives - f.departed)));
+      const b = this.positions[f.to], at = new THREE.Vector3().copy(fleetPos(state, f, day));
       const c = new THREE.Color(state.empires[f.owner].color);
       // Bright where the fleet is, fading toward its destination.
       pos.push(...at.toArray(), ...b.toArray());

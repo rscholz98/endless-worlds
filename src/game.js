@@ -16,10 +16,35 @@ const RECOVERY = 0.02; // stability regained per day at rest
 const UNSTABLE = 70; // below this a star throws dangerous eruptions
 const WARNING_DAYS = 6;
 export const FLARE_HALF_ANGLE = 0.6; // radians either side of the eruption's direction
-const SHIP_COST = { credits: 12, ore: 15, fuel: 5 };
+const QUEUE_MAX = 30;
+
+// guns: fire in battle. siege: damage to a world's defences per day. days: time in the shipyard.
+export const SHIPS = {
+  war: { name: 'Warship', does: 'Fights, and shields the rest of the fleet', cost: { credits: 12, ore: 15, fuel: 5 }, days: 1, guns: 1, siege: 0.15 },
+  siege: { name: 'Siege ship', does: 'Breaks a world\'s defences fast', cost: { credits: 20, ore: 40, fuel: 10 }, days: 3, guns: 0.25, siege: 0.7 },
+  colony: { name: 'Colony ship', does: 'Founds the first world in a new system', cost: { credits: 40, ore: 60, fuel: 10 }, days: 8, guns: 0, siege: 0 },
+};
+// people: only on worlds that can hold them.
+export const BUILDINGS = {
+  yard: { name: 'Shipyard', does: 'Builds ships', cost: { credits: 60, ore: 80 }, days: 12, people: true },
+  mine: { name: 'Extractor', does: '+75% ore and fuel', cost: { credits: 30, ore: 40 }, days: 8 },
+  trade: { name: 'Trade port', does: '+60% credits', cost: { credits: 40, ore: 50 }, days: 10, people: true },
+  grid: { name: 'Defence grid', does: '+12 defence', cost: { credits: 40, ore: 60 }, days: 8 },
+  shield: { name: 'Star shield', does: 'Eruptions spare this world and ships sheltering here', cost: { credits: 50, ore: 70 }, days: 10 },
+};
+export const DEVELOP_DAYS = 10;
+
+export const noShips = () => ({ war: 0, siege: 0, colony: 0 });
+export const count = (ships) => ships.war + ships.siege + ships.colony;
+const sum = (ships, stat) => Object.keys(SHIPS).reduce((n, k) => n + ships[k] * SHIPS[k][stat], 0);
+export const armed = (ships) => ships.war + ships.siege > 0;
+/** Remove n ships, the fighting ones first: they shield the rest. */
+function lose(ships, n) {
+  for (const k in SHIPS) { const gone = Math.min(ships[k], n); ships[k] -= gone; n -= gone; }
+}
 
 export function newGame(seed) {
-  const s = { seed, rng: seed | 0, day: 0, over: null, log: [], fleets: [] };
+  const s = { seed, rng: seed | 0, day: 0, over: null, log: [], fleets: [], nextFleet: 1 };
   s.empires = [
     { name: 'Your people', color: '#7fd6c2' },
     { name: 'The Karsk', color: '#ff6a4d' },
@@ -28,52 +53,72 @@ export function newGame(seed) {
   const { stars, homes } = makeUniverse(s, 24, s.empires.length);
   s.stars = stars;
   s.homes = homes;
-  addTapping(s);
+  migrate(s);
   homes.forEach((id, e) => {
     const world = stars[id].bodies.find((b) => b.type === 'terran');
     claim(world, e);
-    world.pop = 6;
-    stars[id].ships[e] = 3;
+    Object.assign(world, { pop: 6, level: 2, buildings: ['yard'] });
+    Object.assign(stars[id].ships[e], { war: 3, colony: 1 });
   });
   return s;
 }
 
-/** Star tapping came later: gives stars their fields, also in saves from before it. */
-export function addTapping(s) {
-  // tapper: who set the tap. flare: coming eruption { at, angle }. died: day of the nova.
-  for (const star of s.stars) for (const [k, v] of Object.entries({ stability: 100, tap: 0, tapper: null, flare: null, died: null })) star[k] ??= v;
+/** Gives stars, worlds and fleets every field the rules need, also in saves from before tapping, buildings or ship types. */
+export function migrate(s) {
+  s.nextFleet ??= 1;
+  for (const star of s.stars) {
+    // tapper: who set the tap. flare: coming eruption { at, angle }. died: day of the nova. rally: where new ships go.
+    for (const [k, v] of Object.entries({ stability: 100, tap: 0, tapper: null, flare: null, died: null, rally: null })) star[k] ??= v;
+    star.ships = star.ships.map((n) => (typeof n === 'number' ? { ...noShips(), war: n } : n));
+    for (const b of star.bodies) {
+      // Ships used to be built by any world with 2 million people.
+      b.buildings ??= b.owner !== null && b.pop >= 2 ? ['yard'] : [];
+      b.queue ??= []; // ships under construction: { type, left }
+      b.work ??= null; // { what: building or 'level', at }
+    }
+  }
+  for (const f of s.fleets) {
+    if (typeof f.ships === 'number') f.ships = { ...noShips(), war: f.ships };
+    f.id ??= s.nextFleet++;
+    f.start ??= place(s.stars[f.from]);
+  }
   return s;
 }
+const place = ({ x, y, z }) => ({ x, y, z });
+const has = (b, building) => b.buildings.includes(building);
 
-export const maxDef = (b) => b.level * 4 + (TYPES[b.type].habitable ? 6 : 0);
+export const maxDef = (b) => b.level * 4 + (TYPES[b.type].habitable ? 6 : 0) + (has(b, 'grid') ? 12 : 0);
 export const settleCost = (b) => (TYPES[b.type].habitable ? { credits: 40, ore: 60 } : { credits: 20, ore: 30 });
 export const upgradeCost = (b) => ({ credits: 30 * b.level, ore: 40 * b.level });
-export const shipCost = (n = 1) => Object.fromEntries(Object.entries(SHIP_COST).map(([k, v]) => [k, v * n]));
-export const jumpFuel = (from, to, ships) => Math.ceil((ships * dist(from, to)) / 25);
+export const shipCost = (type, n = 1) => Object.fromEntries(Object.entries(SHIPS[type].cost).map(([k, v]) => [k, v * n]));
+export const jumpFuel = (from, to, ships) => Math.ceil((count(ships) * dist(from, to)) / 25);
 export const jumpDays = (from, to) => Math.ceil(dist(from, to) / FLEET_SPEED);
 
 export function yieldOf(b) {
-  const t = TYPES[b.type];
-  return { credits: b.pop * 0.2 * (0.75 + b.level * 0.25), ore: t.ore * b.level, fuel: t.fuel * b.level };
+  const t = TYPES[b.type], dig = b.level * (has(b, 'mine') ? 1.75 : 1);
+  return { credits: b.pop * 0.2 * (0.75 + b.level * 0.25) * (has(b, 'trade') ? 1.6 : 1), ore: t.ore * dig, fuel: t.fuel * dig };
 }
 
 export function income(s, e) {
-  const sum = { credits: 0, ore: 0, fuel: 0 };
+  const total = { credits: 0, ore: 0, fuel: 0 };
   for (const star of s.stars) {
     for (const b of star.bodies) if (b.owner === e) {
       const y = yieldOf(b);
-      for (const k in sum) sum[k] += y[k];
+      for (const k in total) total[k] += y[k];
     }
     if (star.tapper === e && ruler(star) === e) {
       const y = tapYield(star);
-      for (const k in y) sum[k] += y[k];
+      for (const k in y) total[k] += y[k];
     }
   }
-  return sum;
+  return total;
 }
 
-const holds = (star, e) => star.bodies.some((b) => b.owner === e);
-const hostileShips = (star, e) => star.ships.reduce((n, c, i) => (i === e ? n : n + c), 0);
+export const holds = (star, e) => star.bodies.some((b) => b.owner === e);
+const hostileGuns = (star, e) => star.ships.reduce((n, c, i) => (i === e ? n : n + sum(c, 'guns')), 0);
+const enemyWorlds = (star, e) => star.bodies.filter((b) => b.owner !== null && b.owner !== e);
+/** What a fleet arriving here would face. */
+export const opposition = (star, e) => ({ guns: hostileGuns(star, e), defence: enemyWorlds(star, e).reduce((n, b) => n + b.def, 0) });
 /** The one empire with worlds here, or null when empty or contested. */
 export function ruler(star) {
   const owners = new Set(star.bodies.map((b) => b.owner).filter((o) => o !== null));
@@ -99,20 +144,23 @@ export function setTap(star, tap, e) {
   return null;
 }
 
-/** Index of the world an empire's ships orbit. */
-export const anchorage = (star, e) => Math.max(0, star.bodies.findIndex((b) => b.owner === e));
+/** Index of the world an empire's ships orbit: a shielded one if there is any. */
+export function anchorage(star, e) {
+  const safe = star.bodies.findIndex((b) => b.owner === e && has(b, 'shield'));
+  return Math.max(0, safe >= 0 ? safe : star.bodies.findIndex((b) => b.owner === e));
+}
 
-/** Indexes of the worlds the coming eruption will hit. Exact: orbits are known in advance. */
+/** Indexes of the worlds the coming eruption will hit; shielded ones are spared. Exact: orbits are known in advance. */
 export function inPath(star) {
   if (!star.flare) return [];
   const { at, angle } = star.flare;
   return star.bodies.flatMap((b, i) => {
     const off = orbitAngle(b.parent === null ? b : star.bodies[b.parent], at) - angle;
-    return Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < FLARE_HALF_ANGLE ? [i] : [];
+    return !has(b, 'shield') && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < FLARE_HALF_ANGLE ? [i] : [];
   });
 }
 
-const concerns = (star, e) => holds(star, e) || star.ships[e] > 0;
+const concerns = (star, e) => holds(star, e) || count(star.ships[e]) > 0;
 
 function strike(s, star) {
   const hit = inPath(star), lost = [];
@@ -122,9 +170,9 @@ function strike(s, star) {
     star.bodies[i].pop *= 1 - force;
     star.bodies[i].def *= 1 - force;
   }
-  star.ships = star.ships.map((n, e) => {
-    lost[e] = hit.includes(anchorage(star, e)) ? Math.ceil(n * force) : 0;
-    return n - lost[e];
+  star.ships.forEach((ships, e) => {
+    lost[e] = hit.includes(anchorage(star, e)) ? Math.ceil(count(ships) * force) : 0;
+    lose(ships, lost[e]);
   });
   star.flare = null;
   const mine = hit.filter((i) => star.bodies[i].owner === PLAYER).map((i) => star.bodies[i].name);
@@ -133,7 +181,7 @@ function strike(s, star) {
 }
 
 function nova(s, star) {
-  Object.assign(star, { died: s.day, stability: 0, tap: 0, tapper: null, flare: null, ships: star.ships.map(() => 0) });
+  Object.assign(star, { died: s.day, stability: 0, tap: 0, tapper: null, flare: null, rally: null, ships: star.ships.map(noShips) });
   const planets = star.bodies.filter((b) => b.parent === null);
   const burnt = new Set(planets.slice(0, Math.ceil(planets.length / 2)));
   for (const b of star.bodies) {
@@ -141,7 +189,7 @@ function nova(s, star) {
       if (burnt.has(b) || burnt.has(star.bodies[b.parent])) b.type = 'lava';
       else if (TYPES[b.type].habitable) b.type = 'ice';
     }
-    Object.assign(b, { owner: null, level: 0, pop: 0, def: 0 });
+    Object.assign(b, { owner: null, level: 0, pop: 0, def: 0, buildings: [], queue: [], work: null });
   }
   note(s, star, `${star.name} went nova. Nothing there survived`);
 }
@@ -163,7 +211,7 @@ function age(s, star) {
 
 export function shortfall(s, e, cost) {
   const missing = Object.keys(cost).filter((k) => s.empires[e][k] < cost[k]);
-  return missing.length ? `Not enough ${missing.join(' and ')}` : null;
+  return missing.length ? `Not enough ${new Intl.ListFormat('en').format(missing)}` : null;
 }
 function pay(s, e, cost) {
   const no = shortfall(s, e, cost);
@@ -174,60 +222,123 @@ function claim(b, e) {
   b.owner = e;
   b.level = Math.max(1, b.level);
   b.def = maxDef(b) / 2;
+  b.queue = [];
+  b.work = null;
 }
 function note(s, star, text) {
   s.log.unshift({ day: s.day, star: star.id, text });
   s.log.length = Math.min(s.log.length, 40);
 }
 
-export function canSettle(star, b, e) {
+/** byShip: land a colony ship. Otherwise pay and expand from a world already held in this system. */
+export function canSettle(star, b, e, byShip) {
   if (b.owner !== null) return 'Already settled';
-  if (!star.ships[e] && !holds(star, e)) return 'Send a fleet here first';
-  if (hostileShips(star, e)) return 'Enemy ships block the landing';
+  if (byShip ? !star.ships[e].colony : !holds(star, e)) return 'Send a colony ship here first';
+  if (hostileGuns(star, e)) return 'Enemy ships block the landing';
+  if (byShip && enemyWorlds(star, e).length && !armed(star.ships[e])) return 'Enemy worlds are near: bring an escort';
   return null;
 }
-export function settle(s, star, b, e) {
-  const no = canSettle(star, b, e) ?? pay(s, e, settleCost(b));
+export function settle(s, star, b, e, byShip = false) {
+  const no = canSettle(star, b, e, byShip) ?? (byShip ? null : pay(s, e, settleCost(b)));
   if (no) return no;
+  if (byShip) star.ships[e].colony--;
   claim(b, e);
   if (TYPES[b.type].habitable) b.pop = 1;
   if (e === PLAYER) note(s, star, `${b.name} settled`);
   return null;
 }
 
-export function upgrade(s, b, e) {
+// ---- building ----------------------------------------------------------------
+function begin(s, b, e, no, cost, what, days) {
   if (b.owner !== e) return 'Not your world';
-  if (b.level >= MAX_LEVEL) return 'Fully developed';
-  const no = pay(s, e, upgradeCost(b));
-  if (!no) b.level++;
+  no ??= (b.work && 'Builders are busy') || pay(s, e, cost);
+  if (!no) b.work = { what, at: s.day + days };
   return no;
 }
+/** Develop a world: more output, and one more building slot. */
+export const upgrade = (s, b, e) => begin(s, b, e, b.level >= MAX_LEVEL ? 'Fully developed' : null, upgradeCost(b), 'level', DEVELOP_DAYS);
 
-export const canBuild = (star, e) =>
-  star.bodies.some((b) => b.owner === e && b.pop >= 2) ? null : 'Needs a world with 2 million people';
-export function buildShips(s, star, e, n = 1) {
-  const no = canBuild(star, e) ?? pay(s, e, shipCost(n));
-  if (!no) star.ships[e] += n;
-  return no;
+export function canRaise(b, id) {
+  if (has(b, id)) return 'Already built';
+  if (BUILDINGS[id].people && !TYPES[b.type].habitable) return 'Needs a habitable world';
+  if (b.buildings.length >= b.level) return b.level < MAX_LEVEL ? 'No free slot: develop first' : 'No free slot';
+  return null;
+}
+export const raise = (s, b, id, e) => begin(s, b, e, canRaise(b, id), BUILDINGS[id].cost, id, BUILDINGS[id].days);
+
+export function canBuild(b, e, type = 'war', n = 1) {
+  if (b.owner !== e || !has(b, 'yard')) return 'Needs a shipyard';
+  if (b.queue.length + n > QUEUE_MAX) return 'The queue is full';
+  if (type === 'colony' && b.pop < n + 1) return `Needs ${n + 1} million people`;
+  return null;
+}
+/** Order ships. They leave the yard one after another; a colony ship takes a million people aboard. */
+export function buildShips(s, b, e, type = 'war', n = 1) {
+  const no = canBuild(b, e, type, n) ?? pay(s, e, shipCost(type, n));
+  if (no) return no;
+  if (type === 'colony') b.pop -= n;
+  for (let i = 0; i < n; i++) b.queue.push({ type, left: SHIPS[type].days });
+  return null;
 }
 
+function construct(s, star) {
+  for (const b of star.bodies) {
+    if (b.work && b.work.at <= s.day) {
+      const { what } = b.work;
+      b.work = null;
+      if (what === 'level') b.level++; else b.buildings.push(what);
+      if (b.owner === PLAYER) note(s, star, what === 'level' ? `${b.name} developed to level ${b.level}` : `${BUILDINGS[what].name} ready on ${b.name}`);
+    }
+    if (!b.queue.length || --b.queue[0].left > 0) continue;
+    const { type } = b.queue.shift(), made = { ...noShips(), [type]: 1 };
+    star.ships[b.owner][type]++;
+    if (b.owner !== PLAYER) continue;
+    if (type === 'colony') note(s, star, `Colony ship ready at ${star.name}`);
+    // Without fuel for the jump the ship simply stays.
+    if (star.rally !== null && sendFleet(s, star, s.stars[star.rally], made, PLAYER) === null) s.fleets.at(-1).quiet = true;
+  }
+}
+
+// ---- fleets --------------------------------------------------------------------
 export function sendFleet(s, from, to, ships, e) {
   if (from === to) return 'Already there';
-  if (ships < 1 || ships > from.ships[e]) return 'No ships to send';
+  if (!count(ships) || Object.keys(SHIPS).some((k) => ships[k] < 0 || ships[k] > from.ships[e][k])) return 'No ships to send';
   const no = pay(s, e, { fuel: jumpFuel(from, to, ships) });
   if (no) return no;
-  from.ships[e] -= ships;
-  s.fleets.push({ owner: e, ships, from: from.id, to: to.id, departed: s.day, arrives: s.day + jumpDays(from, to) });
+  for (const k in SHIPS) from.ships[e][k] -= ships[k];
+  s.fleets.push({ id: s.nextFleet++, owner: e, ships: { ...ships }, from: from.id, to: to.id, start: place(from), departed: s.day, arrives: s.day + jumpDays(from, to) });
+  return null;
+}
+
+/** Where a fleet is between the stars; day may be fractional. */
+export function fleetPos(s, f, day = s.day) {
+  const to = s.stars[f.to], k = Math.min(1, (day - f.departed) / (f.arrives - f.departed)), mix = (a) => f.start[a] + (to[a] - f.start[a]) * k;
+  return { x: mix('x'), y: mix('y'), z: mix('z') };
+}
+
+/** Turn a fleet in flight toward another star. Costs fuel from where it is now. */
+export function redirect(s, f, to, e) {
+  if (f.owner !== e) return 'Not your fleet';
+  if (f.to === to.id) return 'Already heading there';
+  const start = fleetPos(s, f), no = pay(s, e, { fuel: jumpFuel(start, to, f.ships) });
+  if (no) return no;
+  Object.assign(f, { start, to: to.id, departed: s.day, arrives: s.day + Math.max(1, jumpDays(start, to)) });
+  return null;
+}
+
+export function setRally(star, to, e) {
+  if (!holds(star, e)) return 'Hold a world here first';
+  star.rally = to && to !== star ? to.id : null;
   return null;
 }
 
 function fight(s, star) {
-  const sides = s.empires.map((_, e) => e).filter((e) => star.ships[e] > 0);
+  const sides = s.empires.map((_, e) => e).filter((e) => count(star.ships[e]) > 0);
   if (!sides.length) {
     for (const b of star.bodies) if (b.owner !== null) b.def = Math.min(maxDef(b), b.def + 0.2);
     return;
   }
-  const guns = (e) => star.ships[e] + star.bodies.reduce((n, b) => (b.owner === e ? n + b.def * 0.5 : n), 0);
+  const guns = (e) => sum(star.ships[e], 'guns') + star.bodies.reduce((n, b) => (b.owner === e ? n + b.def * 0.5 : n), 0);
   // All sides shoot before anyone takes losses.
   const losses = sides.map((e) => {
     const fire = s.empires.reduce((n, _, o) => (o === e ? n : n + guns(o)), 0);
@@ -235,15 +346,15 @@ function fight(s, star) {
   });
   if (sides.length > 1 && !star.battle && sides.includes(PLAYER)) note(s, star, `Battle at ${star.name}`);
   star.battle = sides.length > 1;
-  sides.forEach((e, i) => { star.ships[e] = Math.max(0, star.ships[e] - losses[i]); });
+  sides.forEach((e, i) => { lose(star.ships[e], losses[i]); });
 
-  const alive = sides.filter((e) => star.ships[e] > 0);
+  const alive = sides.filter((e) => armed(star.ships[e]));
   for (const b of star.bodies) if (b.owner !== null && !alive.some((e) => e !== b.owner)) b.def = Math.min(maxDef(b), b.def + 0.2);
   if (alive.length !== 1) return;
   const e = alive[0];
   const target = star.bodies.filter((b) => b.owner !== null && b.owner !== e).sort((a, b) => a.def - b.def)[0];
   if (!target) return;
-  target.def -= star.ships[e] * 0.15;
+  target.def -= sum(star.ships[e], 'siege');
   if (target.def > 0) return;
   const loser = target.owner;
   claim(target, e);
@@ -261,31 +372,56 @@ function rivalTaps(s, e) {
 }
 
 function rivalTurn(s, e) {
-  const me = s.empires[e];
+  const me = s.empires[e], calm = s.day <= TRUCE_DAYS;
+  const mine = s.stars.flatMap((st) => st.bodies.filter((b) => b.owner === e));
+  const random = (list) => list[Math.floor(roll(s) * list.length)];
   rivalTaps(s, e);
+
   for (const star of s.stars) {
-    const free = star.bodies.filter((b) => !canSettle(star, b, e));
+    const byShip = star.ships[e].colony > 0;
+    const free = star.bodies.filter((b) => !canSettle(star, b, e, byShip));
     free.sort((a, b) => (TYPES[b.type].cap ?? 0) - (TYPES[a.type].cap ?? 0));
-    if (free[0] && settle(s, star, free[0], e) === null) return;
+    if (free[0] && settle(s, star, free[0], e, byShip) === null) break;
   }
-  const mine = s.stars.flatMap((st) => st.bodies.filter((b) => b.owner === e && b.level < MAX_LEVEL));
-  if (mine.length && me.ore > 150) upgrade(s, mine[Math.floor(roll(s) * mine.length)], e);
-  const yard = s.stars.filter((st) => !canBuild(st, e));
+
+  // Builders: a shipyard on every fair-sized world, shields under failing stars, then whatever pays.
+  const idle = random(mine.filter((b) => !b.work && (b.level < MAX_LEVEL || b.buildings.length < b.level)));
+  if (idle) {
+    const star = s.stars.find((st) => st.bodies.includes(idle));
+    const wish = [idle.pop > 3 && 'yard', star.stability < UNSTABLE && 'shield', TYPES[idle.type].habitable ? 'trade' : 'mine', 'grid'].find((id) => id && !canRaise(idle, id));
+    if (wish) raise(s, idle, wish, e); else if (me.ore > 150) upgrade(s, idle, e);
+  }
+
+  // New systems need a colony ship; keep one on the way while there is somewhere to go.
+  const open = (st) => st.died === null && st.bodies.every((b) => b.owner === null) && !hostileGuns(st, e) && !(calm && armed(st.ships[PLAYER])) && !s.fleets.some((f) => f.owner === e && f.to === st.id);
+  const goals = s.stars.filter(open), yards = mine.filter((b) => !canBuild(b, e));
+  const nearest = (from, list) => list.sort((a, b) => dist(from, a) - dist(from, b))[0];
+  for (const from of s.stars) if (from.ships[e].colony) {
+    const to = nearest(from, goals);
+    if (to) sendFleet(s, from, to, { war: Math.min(1, from.ships[e].war), siege: 0, colony: 1 }, e);
+  }
+  const waiting = s.stars.some((st) => st.ships[e].colony) || mine.some((b) => b.queue.some((q) => q.type === 'colony'));
+  const cradle = random(yards.filter((b) => !canBuild(b, e, 'colony')));
+  const saving = goals.length > 0 && !waiting && cradle;
+  if (saving) buildShips(s, cradle, e, 'colony');
   // A quarter of what they can afford, so a rich rival arms faster than a poor one.
-  const ships = Math.floor(Math.min(...Object.entries(SHIP_COST).map(([k, v]) => me[k] / v)) / 4);
-  if (yard.length && ships) buildShips(s, yard[Math.floor(roll(s) * yard.length)], e, ships);
+  const afford = Math.floor(Math.min(...Object.entries(SHIPS.war.cost).map(([k, v]) => me[k] / v)) / 4);
+  if (yards.length && afford) {
+    const yard = random(yards);
+    if (roll(s) < 0.25) buildShips(s, yard, e, 'siege');
+    buildShips(s, yard, e, 'war', Math.min(afford, QUEUE_MAX - yard.queue.length));
+  }
 
   for (const from of s.stars) {
-    if (from.ships[e] < 3) continue;
-    const strength = (st) => hostileShips(st, e) + st.bodies.reduce((n, b) => (b.owner !== null && b.owner !== e ? n + b.def * 0.7 : n), 0);
-    const target = s.stars
-      .filter((st) => st.died === null && !holds(st, e) && !s.fleets.some((f) => f.owner === e && f.to === st.id))
-      .filter((st) => s.day > TRUCE_DAYS || !(holds(st, PLAYER) || st.ships[PLAYER]))
-      .filter((st) => from.ships[e] - 1 > strength(st) * 1.4)
-      .sort((a, b) => dist(from, a) - dist(from, b))[0];
-    if (target) {
+    const { war, siege } = from.ships[e];
+    if (war < 3) continue;
+    const strength = (st) => { const o = opposition(st, e); return o.guns + o.defence * 0.7; };
+    const target = nearest(from, s.stars.filter((st) => st.died === null && strength(st) > 0 && st !== from
+      && !s.fleets.some((f) => f.owner === e && f.to === st.id) && !(calm && concerns(st, PLAYER)) && war - 1 > strength(st) * 1.4));
+    // Empty systems close by come first; those are the colony ships' work.
+    if (target && !goals.some((st) => dist(from, st) < dist(from, target))) {
       const need = Math.max(2, Math.ceil(strength(target) * 1.8));
-      sendFleet(s, from, target, Math.min(from.ships[e] - 1, need), e);
+      sendFleet(s, from, target, { war: Math.min(war - 1, need), siege, colony: 0 }, e);
       return;
     }
   }
@@ -305,12 +441,13 @@ export function tick(s) {
   }
   s.fleets = s.fleets.filter((f) => {
     if (f.arrives > s.day) return true;
-    s.stars[f.to].ships[f.owner] += f.ships;
-    if (f.owner === PLAYER) note(s, s.stars[f.to], `Fleet of ${f.ships} reached ${s.stars[f.to].name}`);
-    else if (holds(s.stars[f.to], PLAYER)) note(s, s.stars[f.to], `${s.empires[f.owner].name} fleet of ${f.ships} at ${s.stars[f.to].name}`);
+    for (const k in SHIPS) s.stars[f.to].ships[f.owner][k] += f.ships[k];
+    if (f.owner === PLAYER) { if (!f.quiet) note(s, s.stars[f.to], `Fleet of ${count(f.ships)} reached ${s.stars[f.to].name}`); }
+    else if (holds(s.stars[f.to], PLAYER)) note(s, s.stars[f.to], `${s.empires[f.owner].name} fleet of ${count(f.ships)} at ${s.stars[f.to].name}`);
     return false;
   });
   for (const star of s.stars) {
+    construct(s, star);
     fight(s, star);
     age(s, star);
   }

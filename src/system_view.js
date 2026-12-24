@@ -1,7 +1,7 @@
 // One star system in 3D: sun, corona, eruptions, planets, moons, rings, orbits, ships.
 import * as THREE from 'three';
 import { TYPES, orbitAngle } from './universe.js';
-import { FLARE_HALF_ANGLE, anchorage } from './game.js';
+import { FLARE_HALF_ANGLE, SHIPS, anchorage } from './game.js';
 import * as glsl from './shaders.js';
 
 const SPHERE = new THREE.SphereGeometry(1, 192, 96);
@@ -184,7 +184,8 @@ export class SystemView {
   }
 
   #ships() {
-    // Each empire's fleet circles its anchorage as points of engine light.
+    // Each empire's fleet circles its anchorage as points of engine light; big ships shine brighter.
+    // Buildings are warm station lights in low orbit around their world.
     this.shipDots = new THREE.Points(new THREE.BufferGeometry(), this.#mat(glsl.starVert, glsl.starFrag, { uPx: { value: 2 } }, add));
     this.shipDots.frustumCulled = false;
     this.group.add(this.shipDots);
@@ -192,20 +193,26 @@ export class SystemView {
   }
 
   #updateShips(empires, t) {
-    const key = this.star.ships.map((n) => Math.min(n, 60)).join();
-    const list = this.star.ships.flatMap((n, e) => Array.from({ length: Math.min(n, 60) }, (_, k) => [e, k]));
+    const list = this.star.ships.flatMap((ships, e) => Object.keys(SHIPS).flatMap((type) => Array(Math.min(ships[type], 40)).fill(type)).map((type, k) => ({ e, k, type })));
+    this.star.bodies.forEach((b, port) => b.buildings.forEach((_, k) => list.push({ port, k })));
+    const key = list.map((d) => `${d.e}${d.type}${d.port}`).join();
     const geo = this.shipDots.geometry;
     if (key !== this.shipKey) {
       this.shipKey = key;
       geo.dispose();
-      const col = list.flatMap(([e]) => new THREE.Color(empires[e].color).toArray());
+      const col = list.flatMap((d) => new THREE.Color(d.type ? empires[d.e].color : '#ffd9a0').toArray());
       geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(list.length * 3), 3));
       geo.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
-      geo.setAttribute('aMag', new THREE.Float32BufferAttribute(new Float32Array(list.length).fill(1.3), 1));
+      geo.setAttribute('aMag', new THREE.Float32BufferAttribute(list.map((d) => ({ war: 1.3, siege: 1.9, colony: 2.5 })[d.type] ?? 1), 1));
     }
     this.shipDots.visible = list.length > 0;
-    list.forEach(([e, k], i) => {
-      const port = anchorage(this.star, e);
+    list.forEach(({ e, k, port }, i) => {
+      if (port !== undefined) {
+        const p = this.positions[port], r = this.star.bodies[port].radius * 1.22, a = t * 0.1 + k * 2.1 + port;
+        geo.attributes.position.setXYZ(i, p.x + Math.cos(a) * r, p.y + Math.sin(a) * r * 0.3, p.z + Math.sin(a) * r);
+        return;
+      }
+      port = anchorage(this.star, e);
       const p = this.positions[port], r = this.star.bodies[port].radius * (1.5 + (k % 5) * 0.09), a = t * 0.16 + k * 0.23 + e * 2;
       geo.attributes.position.setXYZ(i, p.x + Math.cos(a) * r, p.y + Math.sin(a * 0.7 + k) * r * 0.25, p.z + Math.sin(a) * r);
     });
@@ -293,6 +300,41 @@ export class SystemView {
       w.uniforms.uOcc.value[i].set(p.x, p.y, p.z, this.star.bodies[k].radius);
     });
     this.#updateShips(empires, s.uTime.value);
+  }
+
+  /** Small pictures of every world as it looks now, for the menus. Call while the group is in no scene. */
+  portraits(renderer, size = 128) {
+    const target = new THREE.WebGLRenderTarget(size, size, { type: THREE.HalfFloatType });
+    const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(30, 1, 0.01, 4000);
+    const half = new Uint16Array(size * size * 4), canvas = document.createElement('canvas'), px = this.shared.uPx.value;
+    const hide = [this.corona, this.danger, this.shipDots, this.ejecta, ...this.worlds.map((w) => w.orbit), ...this.loops.map((l) => l.group)], was = hide.map((o) => o.visible);
+    for (const o of hide) o.visible = false;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d'), image = ctx.createImageData(size, size), before = renderer.getRenderTarget();
+    scene.add(this.group);
+    this.shared.uPx.value = size * eye.projectionMatrix.elements[5] * 0.5;
+    const urls = this.worlds.map((w, i) => {
+      // From the day side, a little off the sun line, close enough to fill the frame.
+      const p = this.positions[i], dir = p.clone().negate().normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.9).add(new THREE.Vector3(0, 0.2, 0)).normalize();
+      eye.position.copy(p).addScaledVector(dir, w.b.radius * (w.b.ring ? 10.5 : 4.9));
+      eye.lookAt(p);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, eye);
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, half);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) for (let c = 0; c < 4; c++) {
+        // Same filmic curve as the main view, then display gamma; rows come bottom-up.
+        const l = THREE.DataUtils.fromHalfFloat(half[(y * size + x) * 4 + c]);
+        image.data[((size - 1 - y) * size + x) * 4 + c] = c === 3 ? 255 : 255 * Math.min(1, Math.max(0, (l * (2.51 * l + 0.03)) / (l * (2.43 * l + 0.59) + 0.14))) ** (1 / 2.2);
+      }
+      ctx.putImageData(image, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.85);
+    });
+    renderer.setRenderTarget(before);
+    scene.remove(this.group);
+    target.dispose();
+    this.shared.uPx.value = px;
+    hide.forEach((o, k) => { o.visible = was[k]; });
+    return urls;
   }
 
   /** The nova has played out; rebuild to show what is left. */

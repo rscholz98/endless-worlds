@@ -44,6 +44,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class SystemView {
   constructor(star) {
+    this.turn = 0; // extra spin in radians, driven by the world menu
     this.star = star;
     this.group = new THREE.Group();
     this.dead = star.died !== null;
@@ -285,7 +286,7 @@ export class SystemView {
         w.orbit.position.copy(this.positions[w.b.parent]);
       }
       w.spot.position.copy(p);
-      w.mesh.rotation.y = day * w.spin;
+      w.mesh.rotation.y = day * w.spin + this.turn;
       // Softer than inverse-square, or outer worlds would be invisible.
       w.light.value = 2.5 * lit * (45 / p.length()) ** 0.55 * (1 + flare * 1.1);
       const live = w.b.owner !== null && TYPES[w.b.type].habitable;

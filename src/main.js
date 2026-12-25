@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as G from './game.js';
 import { TYPES } from './universe.js';
+import { describe } from './species.js';
 import { SystemView } from './system_view.js';
 import { GalaxyView } from './galaxy_view.js';
 import { Sky } from './sky.js';
@@ -195,6 +196,8 @@ const actions = {
   land: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME, true)),
   upgrade: (d) => attempt(G.upgrade(state, star().bodies[d.n], ME)),
   raise: (d) => attempt(G.raise(state, star().bodies[selected], d.n, ME)),
+  policy: (d) => attempt(G.setPolicy(star().bodies[selected], d.n, ME)),
+  resettle: (d) => attempt(G.resettle(state, star(), star().bodies[selected], star().bodies[d.n], ME)),
   tap: (d) => attempt(G.setTap(star(), Number(d.n), ME)),
   build: (d) => { const [type, n] = d.n.split(' '); attempt(G.buildShips(state, star().bodies[selected], ME, type, Number(n))); },
   send: () => ask({ mode: 'send', from: starId, ships: chosenShips() }),
@@ -266,11 +269,10 @@ const act = (name, n, title, sub, problem) =>
   `<button class="act" type="button" data-act="${name}" data-n="${n}" ${problem ? 'disabled' : ''}>${title}<small>${problem ?? sub}</small></button>`;
 
 function worldFacts(b) {
-  const t = TYPES[b.type], y = G.yieldOf(b.owner === null ? { ...b, level: 1, pop: 0 } : b);
+  const t = TYPES[b.type], y = G.yieldOf(b.owner === null ? { ...b, level: 1, pop: 0 } : b, G.mods(state, b.owner ?? ME));
   const facts = [['Held by', chip(b.owner) + owner(b.owner)]];
   if (b.owner !== null) {
-    facts.push(['Development', `${b.level} of ${G.MAX_LEVEL}`], ['Defence', `${num(b.def)} of ${G.maxDef(b)}`]);
-    if (t.habitable) facts.push(['Population', `${b.pop.toFixed(1)} million`]);
+    facts.push(['Defence', `${num(b.def)} of ${G.maxDef(b)}`]);
   }
   for (const k of ['credits', 'ore', 'fuel']) if (y[k] > 0) facts.push([`${k[0].toUpperCase()}${k.slice(1)} a day`, rate(y[k])]);
   return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -279,37 +281,66 @@ function worldFacts(b) {
 /** The full menu of one world: the live planet and its figures, its building slots, its shipyard. */
 function manageView(b, i) {
   const s = star(), t = TYPES[b.type], n = s.bodies.length, prev = s.bodies[(i + n - 1) % n], next = s.bodies[(i + 1) % n];
-  return `<div class="first"><div class="portrait"><small>Drag to turn, scroll to zoom</small>${state.log[0] ? `<small>Day ${state.log[0].day}: ${state.log[0].text}</small>` : ''}</div><div class="about">
-      ${flareText(s)}<h1>${b.name}</h1><p>${t.label}${b.parent === null ? '' : ', moon'}. ${t.habitable ? 'Habitable.' : 'Not habitable: outpost only.'}</p>${worldFacts(b)}
+  return `<div class="first"><div class="portrait">${state.log[0] ? `<small>Day ${state.log[0].day}: ${state.log[0].text}</small>` : ''}</div><div class="about">
+      ${flareText(s)}<h1>${b.name}</h1><p>${t.label}${b.parent === null ? '' : ', moon'}. ${t.habitable ? 'Habitable.' : 'Not habitable: outpost only.'}</p>${worldFacts(b)}${b.owner === null ? '' : townsBlock(b, i)}
       <div class="row"><button type="button" data-act="body" data-n="${(i + n - 1) % n}">Previous world<small>${prev.name}</small></button><button type="button" data-act="body" data-n="${(i + 1) % n}">Next world<small>${next.name}</small></button></div>
       <button class="act" type="button" data-act="body" data-n="">Back to ${s.name}<small>Esc</small></button></div></div>
-    <div class="col">${b.owner === null ? settleColumn(b, i) : slotColumn(b, i)}</div>
+    <div class="col">${b.owner === null ? settleColumn(b, i) : peopleColumn(b) + slotColumn(b)}</div>
     <div class="col">${yardColumn(b)}</div>`;
 }
 
 const progress = (left, total, label) => `<progress max="${total}" value="${total - left}" aria-label="${label}"></progress>`;
-const card = (picture, title, line, extra = '') => `<div class="card">${picture}<div><b>${title}</b><small>${line}</small>${extra}</div></div>`;
 
-function slotColumn(b, i) {
-  const mine = b.owner === ME, work = b.work, building = work && work.what !== 'level';
-  let html = `<h2>Buildings<small>${b.buildings.length} of ${b.level} slot${b.level === 1 ? '' : 's'} used</small></h2>`;
-  for (let k = 0; k < G.MAX_LEVEL; k++) {
+const mini = (picture, title, line, extra = '') => `<div class="card mini">${picture}<div><b>${title}</b><small>${line}</small>${extra}</div></div>`;
+const many = (name, n) => (n === 1 ? name : name.endsWith('y') ? `${name.slice(0, -1)}ies` : name.endsWith('s') ? `${name}es` : `${name}s`);
+
+/** The towns a world has grown, and the next step of development. */
+function townsBlock(b, i) {
+  const mine = b.owner === ME, live = TYPES[b.type].habitable, work = b.work;
+  let html = `<h2>Settlements<small>Development ${b.level} of ${G.MAX_LEVEL}</small></h2>
+    <dl class="facts">${G.settlements(b).map((t) => `<dt>${many(t.name, t.n)}</dt><dd>${t.n}</dd>`).join('')}</dl>`;
+  if (work?.what === 'level') {
+    const left = work.at - state.day;
+    html += `<div class="card slot mini"><div><b>Developing to level ${b.level + 1}</b><small><span class="hot">Working</span> ${days(left)} left</small>${progress(left, G.workDays(state, b.owner, G.DEVELOP_DAYS), 'Development')}</div></div>`;
+  } else if (mine && b.level < G.MAX_LEVEL) {
+    const c = G.upgradeCost(b);
+    html += act('upgrade', i, `Develop to level ${b.level + 1}`, `More output${live ? ', room for more people and larger cities' : ''}. ${cost(c)}, ${days(G.workDays(state, ME, G.DEVELOP_DAYS))}`, work ? 'Builders are busy' : G.shortfall(state, ME, c));
+  } else if (mine) html += '<p>Fully developed.</p>';
+  return html;
+}
+
+/** Who lives here and what they are told to do. */
+function peopleColumn(b) {
+  const s = star(), mine = b.owner === ME, live = TYPES[b.type].habitable, sp = state.empires[b.owner].species;
+  let html = `<h2>People<small>${sp.name}</small></h2>`;
+  if (live) {
+    const g = G.growthOf(state, b);
+    html += `<dl class="facts"><dt>Living here</dt><dd>${b.pop.toFixed(1)} of ${G.popCap(b).toFixed(1)} million</dd><dt>Growth a day</dt><dd>${g >= 0 ? '+' : ''}${(g * 1000).toFixed(0)} thousand</dd></dl>`;
+    if (mine) {
+      html += `<div class="row">${Object.entries(G.POLICIES).map(([id, p]) => `<button type="button" data-act="policy" data-n="${id}" aria-pressed="${b.policy === id}">${p.name}<small>${p.does}</small></button>`).join('')}</div>`;
+      s.bodies.forEach((o, j) => {
+        if (o !== b && o.owner === ME && TYPES[o.type].habitable) html += act('resettle', j, `Move a million people to ${o.name}`, `${cost(G.resettleCost)}. ${o.pop.toFixed(1)} of ${G.popCap(o).toFixed(1)} million live there`, G.canResettle(s, b, o, ME) ?? G.shortfall(state, ME, G.resettleCost));
+      });
+    }
+  } else html += '<p>Nobody lives here. Crews work the outpost in shifts.</p>';
+  const traits = sp.traits.map(describe);
+  return `${html}<div class="card species"><div><b>${sp.name}</b><small>${sp.look}</small>${traits.length ? traits.map((t) => `<small class="trait ${t.good ? 'ok' : 'no'}">${t.name}: ${t.text}</small>`).join('') : '<small>No strengths, no weaknesses</small>'}</div></div>`;
+}
+
+function slotColumn(b) {
+  const mine = b.owner === ME, work = b.work, built = b.buildings.length;
+  let html = `<h2>Buildings<small>${built} of ${b.slots} slots used</small></h2>`;
+  for (let k = 0; k < Math.max(b.slots, built); k++) {
     const id = b.buildings[k], it = G.BUILDINGS[id];
-    if (id) html += card(art(id), it.name, `<span class="ok">Built</span> ${it.does}`);
-    else if (k >= b.level) {
-      // A locked slot opens with the next development level; only the first one offers it.
-      const c = G.upgradeCost(b), left = work && work.at - state.day;
-      if (k > b.level || !mine) html += `<div class="card slot"><div><b>Locked slot</b><small>Opens at development ${k + 1}</small></div></div>`;
-      else if (work?.what === 'level') html += `<div class="card slot"><div><b>Developing to level ${k + 1}</b><small><span class="hot">Working</span> ${days(left)} left</small>${progress(left, G.DEVELOP_DAYS, 'Development')}</div></div>`;
-      else html += `<div class="card slot"><div><b>Locked slot</b><small>Development ${k + 1} opens it and raises this world's output</small>
-        ${act('upgrade', i, 'Develop', `${cost(c)}, ${days(G.DEVELOP_DAYS)}`, work ? 'Builders are busy' : G.shortfall(state, ME, c))}</div></div>`;
-    } else if (building && k === b.buildings.length) {
+    if (id) html += mini(art(id), it.name, `<span class="ok">Built</span> ${it.does}`);
+    else if (k > built) html += '<div class="card slot mini"><div><b>Free slot</b></div></div>';
+    else if (work && work.what !== 'level') {
       const left = work.at - state.day, w = G.BUILDINGS[work.what];
-      html += card(art(work.what), w.name, `<span class="hot">Building</span> ${days(left)} left`, progress(left, w.days, w.name));
-    } else if (!mine || work) html += `<div class="card slot"><div><b>Free slot</b><small>${mine ? 'Builders are busy' : 'Nothing built here'}</small></div></div>`;
+      html += mini(art(work.what), w.name, `<span class="hot">Building</span> ${days(left)} left`, progress(left, G.workDays(state, b.owner, w.days), w.name));
+    } else if (!mine || work) html += `<div class="card slot mini"><div><b>Free slot</b><small>${mine ? 'Builders are busy' : 'Nothing built here'}</small></div></div>`;
     else html += `<div class="card slot"><div><b>Free slot</b><small>Choose what to build</small></div>${Object.entries(G.BUILDINGS)
       .filter(([key, o]) => !b.buildings.includes(key) && (!o.people || TYPES[b.type].habitable))
-      .map(([key, o]) => opt('raise', key, art(key), o.name, o.does, `${cost(o.cost)}, ${days(o.days)}`, G.shortfall(state, ME, o.cost))).join('')}</div>`;
+      .map(([key, o]) => opt('raise', key, art(key), o.name, o.does, `${cost(o.cost)}, ${days(G.workDays(state, ME, o.days))}`, G.shortfall(state, ME, o.cost))).join('')}</div>`;
   }
   return html;
 }
@@ -375,7 +406,7 @@ function starPanel() {
   if (!inGalaxy) html += `<h3>Worlds</h3>${s.bodies.map((b, i) => {
     const status = b.owner !== ME ? (b.owner === null ? 'Free' : owner(b.owner))
       : b.work ? `${b.work.what === 'level' ? 'Developing' : `Building ${G.BUILDINGS[b.work.what].name.toLowerCase()}`}, ${days(b.work.at - state.day)}`
-        : b.queue.length ? `Shipyard: ${b.queue.length} ordered` : `${b.buildings.length} of ${b.level} slot${b.level === 1 ? '' : 's'} used`;
+        : b.queue.length ? `Shipyard: ${b.queue.length} ordered` : `${b.buildings.length} of ${b.slots} slots used`;
     return `<button class="opt world" type="button" data-act="body" data-n="${i}"><img src="${portraits[i]}" alt="" width="128" height="128"><span><b>${b.name}</b><small>${chip(b.owner)}${status} · ${TYPES[b.type].label}${b.parent === null ? '' : ', moon'}</small></span></button>`;
   }).join('')}`;
   if (n) {
@@ -560,6 +591,9 @@ function frame(now) {
   shift[0] += (goal[0] - shift[0]) * ease;
   shift[1] += (goal[1] - shift[1]) * ease;
   if (Math.abs(shift[0]) + Math.abs(shift[1]) > 0.5) camera.setViewOffset(innerWidth, innerHeight, shift[0], shift[1], innerWidth, innerHeight); else camera.clearViewOffset();
+  // A managed world is a fixed picture that turns slowly by itself: no dragging, no zooming.
+  controls.enabled = !managing();
+  if (managing()) system.turn += dt * 0.06;
   controls.update();
   const gap = camera.position.distanceTo(controls.target);
   camera.near = inGalaxy ? 1 : Math.max(0.005, gap * 0.03);

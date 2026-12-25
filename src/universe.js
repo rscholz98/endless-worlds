@@ -10,15 +10,15 @@ export function roll(s) {
 const range = (s, a, b) => a + (b - a) * roll(s);
 const pick = (s, list) => list[Math.floor(roll(s) * list.length)];
 
-// cap = population limit (habitable only); ore / fuel = daily yield per level.
+// cap = population limit (habitable only); ore / fuel / food / rare = daily yield per level.
 export const TYPES = {
-  terran: { label: 'Terran world', habitable: true, cap: 12, ore: 0.3, fuel: 0 },
-  ocean: { label: 'Ocean world', habitable: true, cap: 9, ore: 0.1, fuel: 0.2 },
-  desert: { label: 'Desert world', habitable: true, cap: 6, ore: 0.5, fuel: 0 },
-  barren: { label: 'Barren rock', ore: 1, fuel: 0 },
-  lava: { label: 'Lava world', ore: 1.6, fuel: 0 },
-  ice: { label: 'Ice world', ore: 0.2, fuel: 0.9 },
-  toxic: { label: 'Toxic world', ore: 0.4, fuel: 0.7 },
+  terran: { label: 'Terran world', habitable: true, cap: 12, ore: 0.3, fuel: 0, food: 1 },
+  ocean: { label: 'Ocean world', habitable: true, cap: 9, ore: 0.1, fuel: 0.2, food: 1.4 },
+  desert: { label: 'Desert world', habitable: true, cap: 6, ore: 0.5, fuel: 0, food: 0.4 },
+  barren: { label: 'Barren rock', ore: 1, fuel: 0, rare: 0.05 },
+  lava: { label: 'Lava world', ore: 1.6, fuel: 0, rare: 0.15 },
+  ice: { label: 'Ice world', ore: 0.2, fuel: 0.9, rare: 0.1 },
+  toxic: { label: 'Toxic world', ore: 0.4, fuel: 0.7, rare: 0.15 },
   gas: { label: 'Gas giant', ore: 0, fuel: 1.8 },
 };
 

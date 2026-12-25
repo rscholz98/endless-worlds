@@ -1,10 +1,18 @@
 // Rules. State is plain JSON; the player and the rivals go through the same actions.
 // Every action returns null when done, or the reason it was refused.
 import { STAR_CLASSES, TYPES, dist, makeUniverse, orbitAngle, roll } from './universe.js';
-import { HUMANS, makeSpecies, modsOf } from './species.js';
+import { HUMANS, blend, makeSpecies, modsOf } from './species.js';
+import { turn } from './events.js';
 
 export const PLAYER = 0;
 export const MAX_LEVEL = 3;
+// The rules count in steps, called days throughout the code; the player reads them as quarters of a year.
+export const YEAR = 4;
+/** A length of time in words. */
+export function span(n) {
+  if (n < YEAR) return `${n * (12 / YEAR)} months`;
+  return n === YEAR ? '1 year' : `${Math.round((n / YEAR) * 10) / 10} years`;
+}
 export const WIN_SHARE = 0.6;
 const FLEET_SPEED = 2; // map units per day
 const TRUCE_DAYS = 240; // rivals leave the player alone this long
@@ -44,16 +52,21 @@ export const BUILDINGS = {
   yard: { cat: 'production', name: 'Shipyard', does: (n) => (n > 1 ? `Builds ships ${n} times as fast` : 'Builds ships'), cost: { credits: 60, ore: 80 }, days: 12, people: true },
   mine: { cat: 'production', name: 'Extractor', does: (n) => `+${75 * n}% resources, energy and rare resources`, cost: { credits: 30, ore: 40 }, days: 8 },
   trade: { cat: 'production', name: 'Trade port', does: (n) => `+${60 * n}% credits`, cost: { credits: 40, ore: 50 }, days: 10, people: true, tech: 1 },
+  drill: { cat: 'production', name: 'Deep drill', does: (n) => `+${YEAR * n} resources, +${(YEAR / 2) * n} energy a year`, cost: { credits: 40, ore: 40 }, days: 10, people: true },
+  factory: { cat: 'production', name: 'Production facility', does: (n) => `Building and developing here ${25 * n}% faster`, cost: { credits: 50, ore: 60 }, days: 10, people: true },
   farm: { cat: 'food', name: 'Farm', does: (n) => `+${100 * n}% food`, cost: { credits: 25, ore: 30 }, days: 6, people: true },
-  lab: { cat: 'research', name: 'Laboratory', does: (n) => `+${(0.6 * n).toFixed(1)} technology a day`, cost: { credits: 50, ore: 40 }, days: 10, people: true },
-  temple: { cat: 'ideology', name: 'Monument', does: (n) => `+${(0.3 * n).toFixed(1)} influence a day, +${5 * n}% stability`, cost: { credits: 40, ore: 30 }, days: 8, people: true },
+  lab: { cat: 'research', name: 'Laboratory', does: (n) => `+${(0.6 * YEAR * n).toFixed(1)} technology a year`, cost: { credits: 50, ore: 40 }, days: 10, people: true },
+  temple: { cat: 'ideology', name: 'Monument', does: (n) => `+${(0.3 * YEAR * n).toFixed(1)} influence a year, +${5 * n}% stability`, cost: { credits: 40, ore: 30 }, days: 8, people: true },
   grid: { cat: 'defence', name: 'Defence grid', does: (n) => `+${12 * n} defence`, cost: { credits: 40, ore: 60 }, days: 8, tech: 1 },
   shield: { cat: 'defence', name: 'Star shield', does: (n) => `Eruptions spare this world and ships sheltering here${n > 1 ? `, +${6 * (n - 1)} defence` : ''}`, cost: { credits: 50, ore: 70, rare: 10 }, days: 10, tech: 2 },
 };
+// What every empire's home world starts with, and the free slots it has besides.
+const START = { pop: 5, level: 2, buildings: ['yard', 'drill', 'factory', 'farm'] };
+const START_SLOTS = 3;
 // What is stocked, and what the player calls it. ore and fuel keep their old keys so saves still load.
 export const NAMES = { credits: 'credits', ore: 'resources', fuel: 'energy', food: 'food', influence: 'influence', rare: 'rare resources', tech: 'technology' };
 const TECH_STEPS = [40, 120, 260, 480]; // technology needed for level 1, 2, 3, 4
-const EATS = 0.25; // food a million people eat in a day
+const EATS = 0.25; // food a billion people eat in a day
 const ADDRESS = { influence: 15 }; // what a speech to a restless world costs
 /** Technology level of an empire: it only rises, and unlocks buildings and ships. */
 export const techLevel = (s, e) => TECH_STEPS.filter((n) => s.empires[e].tech >= n).length;
@@ -68,8 +81,8 @@ export const POLICIES = {
   work: { name: 'All hands', does: 'Output up 30%, no growth', grow: 0, pay: 1.3 },
 };
 const RESETTLE_FUEL = 5;
-// Settlements from the largest down: people each holds in millions, and the development level that allows it.
-const SETTLEMENTS = [['Hive city', 6, 3], ['Metropolis', 2.5, 2], ['City', 1, 1], ['Small city', 0.25, 1]];
+// Settlements from the largest down: people each holds in billions, and the development level that allows it.
+const SETTLEMENTS = [['Hive city', 0.5, 3], ['Metropolis', 0.1, 2], ['City', 0.02, 1], ['Small city', 0.005, 1]];
 
 export const noShips = () => Object.fromEntries(Object.keys(SHIPS).map((k) => [k, 0]));
 export const count = (ships) => Object.keys(SHIPS).reduce((n, k) => n + (ships[k] ?? 0), 0);
@@ -95,7 +108,7 @@ export function newGame(seed) {
   homes.forEach((id, e) => {
     const world = stars[id].bodies.find((b) => b.type === 'terran');
     claim(world, e);
-    Object.assign(world, { pop: 6, level: 2, buildings: ['yard'], stab: 75 });
+    Object.assign(world, structuredClone(START), { slots: world.slots + START_SLOTS, stab: 75, folk: { [e]: 1 } });
     Object.assign(stars[id].ships[e], { war: 3, colony: 1 });
   });
   chart(s);
@@ -108,13 +121,17 @@ export function migrate(s) {
   for (const emp of s.empires) for (const [k, v] of Object.entries({ food: 40, influence: 20, rare: 0, tech: 0 })) emp[k] ??= v;
   // The player is human; every rival is a species of its own, the same one for the same game.
   s.empires.forEach((emp, e) => { emp.species ??= e === PLAYER ? HUMANS : makeSpecies(s.seed * 31 + e); });
+  s.species ??= s.empires.map((emp) => emp.species); // the first ones are the empires' own; newcomers follow
+  s.event ??= null; // waiting for a decision
+  s.nextEvent ??= s.day + 5 * YEAR;
+  s.past ??= []; // decided events, newest first
   for (const star of s.stars) {
     // tapper: who set the tap. flare: coming eruption { at, angle }. died: day of the nova. rally: where new ships go.
     // seen: charted by the player (saves from before fog stay fully charted). find: what was discovered here. plunder: the player's stance toward worlds taken here.
     for (const [k, v] of Object.entries({ stability: 100, tap: 0, tapper: null, flare: null, died: null, rally: null, seen: true, find: null, plunder: false })) star[k] ??= v;
     star.ships = star.ships.map((n) => (typeof n === 'number' ? { ...noShips(), war: n } : { ...noShips(), ...n }));
     for (const b of star.bodies) {
-      // Ships used to be built by any world with 2 million people.
+      // Ships used to be built by any world with 2 billion people.
       b.buildings ??= b.owner !== null && b.pop >= 2 ? ['yard'] : [];
       b.queue ??= []; // ships under construction: { type, left }
       b.work ??= null; // { what: building or 'level', at }
@@ -122,6 +139,7 @@ export function migrate(s) {
       b.policy ??= 'balanced';
       b.lv ??= {}; // level of each building here; a missing entry is level 1
       b.stab ??= 75; // stability of a settled world, 0 to 100
+      b.folk ??= b.pop ? { [b.owner]: 1 } : {}; // who lives here: { index in s.species: share }, shares add up to 1
     }
   }
   for (const f of s.fleets) {
@@ -144,28 +162,40 @@ export const jumpFuel = (from, to, ships) => Math.ceil((count(ships) * dist(from
 /** Days between two places. A fleet of scouts alone flies faster. */
 export const jumpDays = (from, to, ships) => Math.ceil(dist(from, to) / (FLEET_SPEED * (ships?.scout && ships.scout === count(ships) ? SCOUT_SPEED : 1)));
 
-/** The species multipliers of an empire. */
-export const mods = (s, e) => modsOf(s.empires[e].species);
-/** Days a job takes this empire's builders. */
-export const workDays = (s, e, days) => Math.ceil(days / mods(s, e).build);
+/** The multipliers of the people on a world. Outposts are crewed by the empire's own species. */
+export const mods = (s, b) => (b.pop ? blend(s.species, b.folk) : modsOf(s.species[b.owner]));
+/** Days a job takes the builders of a world. */
+export const workDays = (s, b, days) => Math.ceil(days / (mods(s, b).build * (1 + 0.25 * levelOf(b, 'factory'))));
+/** Gunnery of an empire: every world crews the ships by its number of people. */
+function gunnery(s, e) {
+  const worlds = s.stars.flatMap((st) => st.bodies).filter((b) => b.owner === e && b.pop), all = worlds.reduce((n, b) => n + b.pop, 0);
+  return all ? worlds.reduce((n, b) => n + mods(s, b).guns * b.pop, 0) / all : 1;
+}
+/** Add n billion people of a given mix to a world. */
+export function addPeople(b, n, folk) {
+  const all = b.pop + n, now = {};
+  for (const id in b.folk) now[id] = (b.folk[id] * b.pop) / all;
+  for (const id in folk) now[id] = (now[id] ?? 0) + (folk[id] * n) / all;
+  Object.assign(b, { pop: all, folk: now });
+}
 
-/** What a world pays each day. m: its owner's species multipliers. */
+/** What a world pays each day. m: the multipliers of its people. */
 export function yieldOf(b, m = modsOf()) {
   // A restless world works badly: full output from 75% stability up, 40% at none.
   const t = TYPES[b.type], pay = POLICIES[b.policy].pay * Math.min(1, 0.4 + 0.008 * b.stab), dig = b.level * (1 + 0.75 * levelOf(b, 'mine')) * pay;
   return {
-    credits: b.pop * 0.2 * (0.75 + b.level * 0.25) * (1 + 0.6 * levelOf(b, 'trade')) * pay * m.credits, ore: t.ore * dig * m.ore, fuel: t.fuel * dig * m.fuel,
-    food: (t.food ?? 0) * b.level * (1 + levelOf(b, 'farm')) * pay, rare: (t.rare ?? 0) * dig,
-    influence: b.pop * 0.05 + 0.3 * levelOf(b, 'temple'), tech: b.pop * 0.1 * pay + 0.6 * levelOf(b, 'lab'),
+    credits: b.pop * 0.2 * (0.75 + b.level * 0.25) * (1 + 0.6 * levelOf(b, 'trade')) * pay * m.credits, ore: (t.ore * dig + levelOf(b, 'drill') * pay) * m.ore, fuel: (t.fuel * dig + 0.5 * levelOf(b, 'drill') * pay) * m.fuel,
+    food: (t.food ?? 0) * b.level * (1 + levelOf(b, 'farm')) * pay * m.food, rare: (t.rare ?? 0) * dig,
+    influence: (b.pop * 0.05 + 0.3 * levelOf(b, 'temple')) * m.influence, tech: (b.pop * 0.1 * pay + 0.6 * levelOf(b, 'lab')) * m.tech,
   };
 }
 /** Where a settled world's stability is heading: hunger, hard work and occupation pull it down. */
 export const stabilityGoal = (s, b) => 75 + 5 * levelOf(b, 'temple') - (popCap(b) && s.empires[b.owner].food <= 0 ? 30 : 0) - (b.policy === 'work' ? 15 : b.policy === 'growth' ? -5 : 0) - (unrest(s, b) ? 35 : 0);
 
-/** Most people a world can hold, in millions; 0 where nobody can live. */
+/** Most people a world can hold, in billions; 0 where nobody can live. */
 export const popCap = (b) => (TYPES[b.type].cap ?? 0) * (0.7 + 0.3 * b.level);
-/** People gained in a day, in millions. */
-export const growthOf = (s, b) => (b.owner === null || !popCap(b) || s.empires[b.owner].food <= 0 ? 0 : b.pop * 0.02 * POLICIES[b.policy].grow * mods(s, b.owner).growth * (1 - b.pop / popCap(b)));
+/** People gained in a day, in billions. */
+export const growthOf = (s, b) => (b.owner === null || !popCap(b) || s.empires[b.owner].food <= 0 ? 0 : b.pop * 0.02 * POLICIES[b.policy].grow * mods(s, b).growth * (1 - b.pop / popCap(b)));
 
 /** The towns a world's people live in, largest first: [{ name, n }]. A reading of population and development, not a thing to build. */
 export function settlements(b) {
@@ -184,15 +214,16 @@ export function income(s, e) {
   const total = Object.fromEntries(Object.keys(NAMES).map((k) => [k, 0]));
   for (const star of s.stars) {
     for (const b of star.bodies) if (b.owner === e && !unrest(s, b)) {
-      const y = yieldOf(b, mods(s, e));
+      const y = yieldOf(b, mods(s, b));
       for (const k in total) total[k] += y[k];
     }
-    for (const b of star.bodies) if (b.owner === e) total.food -= b.pop * EATS; // people eat, restless or not
+    for (const b of star.bodies) if (b.owner === e) total.food -= b.pop * EATS * (b.pop ? mods(s, b).eats : 1); // people eat, restless or not
     if (star.tapper === e && ruler(star) === e) {
       const y = tapYield(star);
       for (const k in y) total[k] += y[k];
     }
   }
+  if (s.empires[e].crisis?.until > s.day) total.food -= s.empires[e].crisis.food;
   return total;
 }
 
@@ -226,7 +257,7 @@ export function conquest(s, star, e) {
   if (!foes.length || !armed(star.ships[e])) return null;
   const target = foes.sort((a, b) => a.def - b.def)[0], held = star.bodies.filter((b) => b.owner === e).length;
   const blocked = s.empires.some((_, o) => o !== e && armed(star.ships[o]));
-  const siege = sum(star.ships[e], 'siege') / mods(s, target.owner).defence;
+  const siege = sum(star.ships[e], 'siege') / mods(s, target).defence;
   return { held, total: held + foes.length, target, days: blocked || !siege ? null : Math.max(1, Math.ceil(target.def / siege)) };
 }
 export function setStance(star, plunder) {
@@ -309,7 +340,7 @@ function nova(s, star) {
       if (burnt.has(b) || burnt.has(star.bodies[b.parent])) b.type = 'lava';
       else if (TYPES[b.type].habitable) b.type = 'ice';
     }
-    Object.assign(b, { owner: null, level: 0, pop: 0, def: 0, buildings: [], lv: {}, queue: [], work: null });
+    Object.assign(b, { owner: null, level: 0, pop: 0, def: 0, buildings: [], lv: {}, queue: [], work: null, folk: {} });
   }
   note(s, star, `${star.name} went nova. Nothing there survived`);
 }
@@ -325,7 +356,7 @@ function age(s, star) {
     if (star.flare.at <= s.day) strike(s, star);
   } else if (star.stability < UNSTABLE && roll(s) < 0.06 * (1 - star.stability / UNSTABLE)) {
     star.flare = { at: s.day + WARNING_DAYS, angle: roll(s) * Math.PI * 2 };
-    if (concerns(star, PLAYER)) note(s, star, `${star.name} will erupt in ${WARNING_DAYS} days`);
+    if (concerns(star, PLAYER)) note(s, star, `${star.name} will erupt in ${span(WARNING_DAYS)}`);
   }
 }
 
@@ -333,7 +364,7 @@ export function shortfall(s, e, cost) {
   const missing = Object.keys(cost).filter((k) => s.empires[e][k] < cost[k]);
   return missing.length ? `Not enough ${new Intl.ListFormat('en').format(missing.map((k) => NAMES[k]))}` : null;
 }
-function pay(s, e, cost) {
+export function pay(s, e, cost) {
   const no = shortfall(s, e, cost);
   if (!no) for (const k in cost) s.empires[e][k] -= cost[k];
   return no;
@@ -346,7 +377,7 @@ function claim(b, e) {
   b.queue = [];
   b.work = null;
 }
-function note(s, star, text) {
+export function note(s, star, text) {
   s.log.unshift({ day: s.day, star: star.id, text });
   s.log.length = Math.min(s.log.length, 40);
 }
@@ -364,7 +395,11 @@ export function settle(s, star, b, e, byShip = false) {
   if (no) return no;
   if (byShip) star.ships[e].colony--;
   claim(b, e);
-  if (TYPES[b.type].habitable) b.pop = 1;
+  if (TYPES[b.type].habitable) {
+    // Settlers from next door are of the same mix; a colony ship is crewed by the empire's own species.
+    const from = byShip ? null : star.bodies.filter((o) => o.owner === e && o.pop).sort((x, y) => y.pop - x.pop)[0];
+    addPeople(b, 1, from?.folk ?? { [e]: 1 });
+  }
   if (e === PLAYER) note(s, star, `${b.name} settled`);
   return null;
 }
@@ -373,7 +408,7 @@ export function settle(s, star, b, e, byShip = false) {
 function begin(s, b, e, no, cost, what, days) {
   if (b.owner !== e) return 'Not your world';
   no ??= (b.work && 'Builders are busy') || pay(s, e, cost);
-  if (!no) b.work = { what, at: s.day + workDays(s, e, days) };
+  if (!no) b.work = { what, at: s.day + workDays(s, b, days) };
   return no;
 }
 /** Develop a world: more output, more room for people, larger cities. */
@@ -397,10 +432,10 @@ export function canBuild(s, b, e, type = 'war', n = 1) {
   if (b.owner !== e || !has(b, 'yard')) return 'Needs a shipyard';
   if (needsTech(s, e, SHIPS[type])) return needsTech(s, e, SHIPS[type]);
   if (b.queue.length + n > QUEUE_MAX) return 'The queue is full';
-  if (type === 'colony' && b.pop < n + 1) return `Needs ${n + 1} million people`;
+  if (type === 'colony' && b.pop < n + 1) return `Needs ${n + 1} billion people`;
   return null;
 }
-/** Order ships. They leave the yard one after another; a colony ship takes a million people aboard. */
+/** Order ships. They leave the yard one after another; a colony ship takes a billion people aboard. */
 export function buildShips(s, b, e, type = 'war', n = 1) {
   const no = canBuild(s, b, e, type, n) ?? pay(s, e, shipCost(type, n));
   if (no) return no;
@@ -419,16 +454,16 @@ export function setPolicy(b, id, e) {
 export function canResettle(star, from, to, e) {
   if (from.owner !== e || to.owner !== e || from === to || !star.bodies.includes(to)) return 'Both worlds must be yours, in one system';
   if (!TYPES[to.type].habitable) return 'Nobody can live there';
-  if (from.pop < 2) return 'Needs 2 million people here';
+  if (from.pop < 2) return 'Needs 2 billion people here';
   if (to.pop + 1 > popCap(to)) return 'No room there';
   return null;
 }
-/** Move a million people to another of your worlds in the same system. */
+/** Move a billion people to another of your worlds in the same system. */
 export function resettle(s, star, from, to, e) {
   const no = canResettle(star, from, to, e) ?? pay(s, e, { fuel: RESETTLE_FUEL });
   if (no) return no;
   from.pop--;
-  to.pop++;
+  addPeople(to, 1, from.folk);
   return null;
 }
 export const resettleCost = { fuel: RESETTLE_FUEL };
@@ -492,14 +527,14 @@ export function setRally(star, to, e) {
   return null;
 }
 
-function fight(s, star) {
+function fight(s, star, aim) {
   const sides = s.empires.map((_, e) => e).filter((e) => count(star.ships[e]) > 0);
   if (!sides.length) {
     for (const b of star.bodies) if (b.owner !== null) b.def = Math.min(maxDef(b), b.def + 0.2);
     return;
   }
   // shortcut: opposition() and the rivals' estimates ignore gun and defence traits; fold them in if traits grow past ±30%
-  const guns = (e) => sum(star.ships[e], 'guns') * mods(s, e).guns + star.bodies.reduce((n, b) => (b.owner === e ? n + b.def * 0.5 : n), 0);
+  const guns = (e) => sum(star.ships[e], 'guns') * aim[e] + star.bodies.reduce((n, b) => (b.owner === e ? n + b.def * 0.5 : n), 0);
   // All sides shoot before anyone takes losses.
   const losses = sides.map((e) => {
     const fire = s.empires.reduce((n, _, o) => (o === e ? n : n + guns(o)), 0);
@@ -515,7 +550,7 @@ function fight(s, star) {
   const e = alive[0];
   const target = star.bodies.filter((b) => b.owner !== null && b.owner !== e).sort((a, b) => a.def - b.def)[0];
   if (!target) return;
-  target.def -= sum(star.ships[e], 'siege') / mods(s, target.owner).defence;
+  target.def -= sum(star.ships[e], 'siege') / mods(s, target).defence;
   if (target.def > 0) return;
   const loser = target.owner, loot = Math.round(20 * target.level + 10 * target.buildings.length + 5 * target.pop);
   claim(target, e);
@@ -524,7 +559,7 @@ function fight(s, star) {
     Object.assign(target, { pop: target.pop * 0.5, buildings: [], lv: {} });
     s.empires[e].credits += loot;
     s.empires[e].ore += loot;
-    note(s, star, `${target.name} plundered: +${loot} credits and ore`);
+    note(s, star, `${target.name} plundered: +${loot} credits and resources`);
     return;
   }
   // Occupy: the world is kept whole, and pays nothing while it settles.
@@ -560,7 +595,7 @@ function rivalTurn(s, e) {
   const idle = random(mine.filter((b) => !b.work && (b.level < MAX_LEVEL || b.buildings.length < b.slots || b.buildings.some((id) => levelOf(b, id) < BUILDING_MAX))));
   if (idle) {
     const star = s.stars.find((st) => st.bodies.includes(idle));
-    const wish = [me.food < 30 && 'farm', idle.pop > 3 && 'yard', idle.pop > 3 && 'lab', star.stability < UNSTABLE && 'shield', TYPES[idle.type].habitable ? 'trade' : 'mine', 'farm', 'temple', 'grid'].find((id) => id && !has(idle, id) && !canRaise(s, idle, id));
+    const wish = [me.food < 30 && 'farm', idle.pop > 3 && 'yard', idle.pop > 3 && 'lab', star.stability < UNSTABLE && 'shield', TYPES[idle.type].habitable ? 'trade' : 'mine', 'farm', 'drill', 'temple', 'grid'].find((id) => id && !has(idle, id) && !canRaise(s, idle, id));
     const better = idle.buildings.find((id) => !canRaise(s, idle, id));
     if (wish) raise(s, idle, wish, e);
     else if (me.ore > 150) { if (better && (idle.level >= MAX_LEVEL || roll(s) < 0.5)) raise(s, idle, better, e); else upgrade(s, idle, e); }
@@ -621,13 +656,15 @@ export function tick(s) {
     else if (holds(s.stars[f.to], PLAYER)) note(s, s.stars[f.to], `${s.empires[f.owner].name} fleet of ${count(f.ships)} at ${s.stars[f.to].name}`);
     return false;
   });
+  const aim = s.empires.map((_, e) => gunnery(s, e));
   for (const star of s.stars) {
     construct(s, star);
-    fight(s, star);
+    fight(s, star, aim);
     age(s, star);
   }
   for (let e = 1; e < s.empires.length; e++) if ((s.day + e * 4) % 10 === 0) rivalTurn(s, e);
 
+  turn(s);
   chart(s);
   const alive = s.empires.map((_, e) => s.stars.some((st) => holds(st, e)));
   if (!alive[PLAYER]) s.over = 'lost';

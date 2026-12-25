@@ -23,6 +23,7 @@
     <button data-act="menu" type="button">Menu</button>
     <button data-act="view" id="view-button" type="button">Star map</button>
     <button data-act="fleets" id="fleets-button" type="button" aria-pressed="false">Fleets</button>
+    <button data-act="events" id="events-button" type="button">Events</button>
     <dl id="stock"></dl>
     <div id="clock">
       <span id="day"></span>
@@ -40,7 +41,14 @@
     <h2 id="menu-title">Paused</h2>
     <button data-act="resume" type="button">Resume<small>Esc</small></button>
     <button data-act="quit" type="button">Save and quit to title</button>
-    <dl><dt>Esc</dt><dd>Back one step</dd><dt>Space</dt><dd>Pause or run time</dd><dt>M</dt><dd>Star map</dd><dt>F</dt><dd>Fleets</dd></dl>
+    <dl><dt>Esc</dt><dd>Back one step</dd><dt>Space</dt><dd>Pause or run time</dd><dt>M</dt><dd>Star map</dd><dt>F</dt><dd>Fleets</dd><dt>E</dt><dd>Events</dd></dl>
+  </dialog>
+  <dialog id="events" aria-labelledby="events-title"></dialog>
+  <dialog id="sure" aria-labelledby="sure-title">
+    <h2 id="sure-title">Start a new universe?</h2>
+    <p id="sure-text"></p>
+    <button data-act="keep" type="button">Keep my game<small>Esc</small></button>
+    <button data-act="start" type="button">Replace it with a new universe</button>
   </dialog>
 
   <main id="title">

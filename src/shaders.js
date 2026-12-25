@@ -93,7 +93,9 @@ float height(vec3 p){
   // Only the continents are warped. Warping the fine octaves too smears them into streaks where the warp folds.
   vec3 q = s + 0.3*warp(s,1.7);
   float h = fbm(q,1.35,3) + 0.25*fbm(s+0.02*warp(s,6.0)+5.0,11.3,6);
-  return h + 0.22*smoothstep(uSea-0.02,uSea+0.2,h)*ridged(s+0.06*warp(s,3.0),4.5,6);
+  float rise = smoothstep(uSea-0.02,uSea+0.2,h);
+  if (rise <= 0.0) return h;                 // no mountains on the sea floor
+  return h + 0.22*rise*ridged(s+0.06*warp(s,3.0),4.5,6);
 #elif defined(DESERT)
   vec3 q = s + 0.3*warp(s,1.5);
   float dunes = noise(vec3(q.x*30.0,q.y*110.0,q.z*30.0)+4.0*warp(s,9.0))*seen(110.0);
@@ -155,10 +157,15 @@ void main(){
   albedo = mix(uA,uB,smoothstep(-0.3,0.35,c)); albedo = mix(albedo,uC,smoothstep(0.1,0.45,fbm(s+4.0,2.6,6)));
 #else
   float h = height(p);
-  // Slope from two extra samples along the surface.
+  // Slope from two extra samples along the surface. The costliest step, so only where it shows: sunlit, and not under water.
+  bool sunlit = dot(p,L) > -0.04, bumpy = sunlit;
+#if defined(TERRAN)
+  bumpy = sunlit && h > uSea-0.004;
+#endif
   vec3 t1 = normalize(cross(p, abs(p.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0))), t2 = cross(p,t1);
   float e = max(gPx*0.8, 0.0004);
-  vec2 g = vec2(height(normalize(p+t1*e))-h, height(normalize(p+t2*e))-h)/e;
+  vec2 g = vec2(0.0);
+  if (bumpy) g = vec2(height(normalize(p+t1*e))-h, height(normalize(p+t2*e))-h)/e;
   float bump = 0.16, wet = 0.0;
   float grain = fbm(p+uSeed,11.0,6), broad = fbm(p+uSeed+9.0,1.9,5), lat = abs(p.y);
   float steep = smoothstep(0.8,2.6,length(g));
@@ -178,9 +185,9 @@ void main(){
     albedo = mix(land,sea,wet);
     spec = wet*0.9*smoothstep(1.15,1.05,lat*1.25+grain*0.35); gloss = 130.0*(1.0+0.8*grain);
     cloud = cloudCover(p);
-    cloudShade = 1.0 - 0.6*cloudCover(normalize(p + 0.012*L));
-    // Cities: clusters of points on dry, temperate land, only where people live.
-    if (uCity > 0.0){
+    if (sunlit) cloudShade = 1.0 - 0.6*cloudCover(normalize(p + 0.012*L));
+    // Cities: clusters of points on dry, temperate land, only where people live. Daylight (from 0.08 up) drowns them.
+    if (uCity > 0.0 && dot(p,L) < 0.08){
       float where = smoothstep(0.2,0.6, fbm(p+uSeed*3.0,5.0,5) + 0.12*(1.0-smoothstep(0.0,0.05,up)) + uCity*0.2);
       float dots = smoothstep(0.12,0.45, noise(p*170.0))*seen(170.0) + 0.25*(1.0-seen(170.0)) + 0.7*smoothstep(0.1,0.4,noise(p*55.0))*seen(55.0);
       glow = vec3(1.0,0.55,0.2)*where*dots*(1.0-wet)*(1.0-smoothstep(0.85,1.0,cold))*uCity*1.6;
@@ -192,7 +199,7 @@ void main(){
     albedo = mix(albedo,uA*0.6,steep*0.5)*(1.0+grain*0.7);
     albedo = mix(albedo,vec3(0.8,0.8,0.82),smoothstep(0.9,0.94,lat+grain*0.14));
     cloud = 0.35*smoothstep(0.35,1.0,cloudCover(p));
-    if (uCity > 0.0) glow = vec3(1.0,0.6,0.28)*smoothstep(0.2,0.55,fbm(p+uSeed*3.0,5.0,5)+uCity*0.15)*smoothstep(0.1,0.45,noise(p*120.0))*uCity*1.5;
+    if (uCity > 0.0 && dot(p,L) < 0.08) glow = vec3(1.0,0.6,0.28)*smoothstep(0.2,0.55,fbm(p+uSeed*3.0,5.0,5)+uCity*0.15)*smoothstep(0.1,0.45,noise(p*120.0))*uCity*1.5;
   #elif defined(LAVA)
     vec3 s = p+uSeed, q = s+0.28*warp(s,2.2)+0.05*warp(s,11.0);
     float seam = pow(1.0-min(1.0,abs(noise(q*2.3))*3.2),16.0) + 0.5*pow(1.0-min(1.0,abs(noise(q*6.1))*3.0),18.0)*seen(6.1);

@@ -356,9 +356,16 @@ export function randomDir(flat) {
   return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
 }
 
+// One material per shader stays alive: three.js drops a compiled shader with its last material, and the next system would compile it again.
+const kept = new Map();
+
 export function dispose(root) {
   root.traverse((o) => {
     if (o.geometry && o.geometry !== SPHERE && o.geometry !== SMALL) o.geometry.dispose();
-    o.material?.dispose();
+    const m = o.material;
+    if (!m) return;
+    const key = m.type + m.fragmentShader + JSON.stringify(m.defines);
+    if (!kept.has(key)) kept.set(key, m);
+    if (kept.get(key) !== m) m.dispose();
   });
 }

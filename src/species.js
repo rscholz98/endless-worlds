@@ -12,7 +12,6 @@ export const STATS = {
   influence: { label: 'influence', good: ['Silver tongues', 1.4], bad: ['Loners', 0.7] },
   defence: { label: 'world defences', good: ['Fortress builders', 1.3], bad: ['Thin walls', 0.75] },
   guns: { label: 'ship guns', good: ['Born gunners', 1.2], bad: ['Timid crews', 0.85] },
-  build: { label: 'building speed', good: ['Good builders', 1.25], bad: ['Slow builders', 0.8] },
 };
 
 /** The default: no strengths, no weaknesses. */

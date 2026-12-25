@@ -1,7 +1,7 @@
 // Rules. State is plain JSON; the player and the rivals go through the same actions.
 // Every action returns null when done, or the reason it was refused.
 import { STAR_CLASSES, TYPES, dist, makeUniverse, orbitAngle, roll } from './universe.js';
-import { HUMANS, blend, makeSpecies, modsOf } from './species.js';
+import { HUMANS, STATS, blend, makeSpecies, modsOf } from './species.js';
 import { turn } from './events.js';
 
 export const PLAYER = 0;
@@ -57,7 +57,6 @@ export const BUILDINGS = {
   mine: { cat: 'production', name: 'Extractor', gives: { ore: 3, fuel: 1, rare: 0.5, happy: -2 }, cost: { credits: 30, ore: 40 }, days: 8 },
   trade: { cat: 'production', name: 'Trade port', gives: { credits: 6 }, cost: { credits: 40, ore: 50 }, days: 10, people: true, tech: 1 },
   drill: { cat: 'production', name: 'Deep drill', gives: { ore: 4, fuel: 2, happy: -3 }, cost: { credits: 40, ore: 40 }, days: 10, people: true },
-  factory: { cat: 'production', name: 'Production facility', gives: { credits: 3, ore: 3, happy: -4 }, cost: { credits: 50, ore: 60 }, days: 10, people: true },
   reactor: { cat: 'production', name: 'Fusion reactor', gives: { fuel: 6, happy: -3 }, cost: { credits: 40, ore: 50 }, days: 8 },
   refinery: { cat: 'production', name: 'Refinery', gives: { rare: 2, happy: -4 }, cost: { credits: 50, ore: 50 }, days: 10, tech: 1 },
   farm: { cat: 'food', name: 'Farm', gives: { food: 8 }, cost: { credits: 25, ore: 30 }, days: 6, people: true },
@@ -74,7 +73,7 @@ export const BUILDINGS = {
   shield: { cat: 'defence', name: 'Star shield', note: (n, from = 0) => (from ? '+6 defence' : `Stops eruptions${n > 1 ? `, +${6 * (n - 1)} defence` : ''}`), cost: { credits: 50, ore: 70, rare: 10 }, days: 10, tech: 2 },
 };
 // What every empire's home world starts with, and the free slots it has besides.
-const START = { pop: 5, level: 2, buildings: ['yard', 'drill', 'factory', 'farm'] };
+const START = { pop: 5, level: 2, buildings: ['yard', 'drill', 'farm'] };
 const START_SLOTS = 5;
 // What is stocked, and what the player calls it. ore and fuel keep their old keys so saves still load.
 export const NAMES = { credits: 'credits', ore: 'resources', fuel: 'energy', food: 'food', influence: 'influence', rare: 'rare resources', tech: 'technology' };
@@ -127,6 +126,7 @@ export function migrate(s) {
   // The player is human; every rival is a species of its own, the same one for the same game.
   s.empires.forEach((emp, e) => { emp.species ??= e === PLAYER ? HUMANS : makeSpecies(s.seed * 31 + e); });
   s.species ??= s.empires.map((emp) => emp.species); // the first ones are the empires' own; newcomers follow
+  for (const sp of [...s.species, ...s.empires.map((emp) => emp.species)]) sp.traits = sp.traits.filter((t) => STATS[t.stat]); // building speed was a trait once
   s.event ??= null; // waiting for a decision
   s.nextEvent ??= s.day + 5 * YEAR;
   s.past ??= []; // decided events, newest first
@@ -141,6 +141,8 @@ export function migrate(s) {
       b.queue ??= []; // ships under construction: { type, left }
       b.work ??= null; // { what: building or 'level', at }
       b.slots ??= (TYPES[b.type].habitable ? 4 : 2) + (b.seed % 3); // building slots: fixed for each world
+      b.buildings = b.buildings.filter((id) => BUILDINGS[id]); // production facilities are gone
+      if (b.work && b.work.what !== 'level' && !BUILDINGS[b.work.what]) b.work = null;
       b.lv ??= {}; // level of each building here; a missing entry is level 1
       b.stab ??= 75; // happiness of a settled world, 0 to 100; it keeps its old key so saves still load
       b.folk ??= b.pop ? { [b.owner]: 1 } : {}; // who lives here: { index in s.species: share }, shares add up to 1
@@ -171,8 +173,6 @@ export const jumpDays = (from, to, ships) => Math.ceil(dist(from, to) / (FLEET_S
 
 /** The multipliers of the people on a world. Outposts are crewed by the empire's own species. */
 export const mods = (s, b) => (b.pop ? blend(s.species, b.folk) : modsOf(s.species[b.owner]));
-/** Days a job takes the builders of a world. */
-export const workDays = (s, b, days) => Math.ceil(days / mods(s, b).build);
 /** Gunnery of an empire: every world crews the ships by its number of people. */
 function gunnery(s, e) {
   const worlds = s.stars.flatMap((st) => st.bodies).filter((b) => b.owner === e && b.pop), all = worlds.reduce((n, b) => n + b.pop, 0);
@@ -434,7 +434,7 @@ export function settle(s, star, b, e, byShip = false) {
 function begin(s, b, e, no, cost, what, days) {
   if (b.owner !== e) return 'Not your world';
   no ??= (b.work && 'Builders are busy') || pay(s, e, cost);
-  if (!no) b.work = { what, at: s.day + workDays(s, b, days) };
+  if (!no) b.work = { what, at: s.day + days };
   return no;
 }
 /** Develop a world: more output, more room for people, larger cities. */

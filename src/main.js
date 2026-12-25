@@ -353,7 +353,7 @@ const DRAWN = {
   mine: '<circle cx="32.500" cy="27" r="6.500"/><path d="M29 23.500L18 18M10 18h10v7H10zM11 29h9a2 2 0 0 1 0 4h-9a2 2 0 0 1 0-4zM14 18v-6"/><path class="t" d="M14 12l17 9M15 25v4M32.500 20.500v13M26 27h13M28 22.500l9 9M37 22.500l-9 9M8 37h32"/>',
   trade: '<ellipse cx="24" cy="23" rx="16" ry="5.500"/><path d="M24 8v7M21.500 15h5v16h-5zM24 31v8"/><path class="t" d="M14 23c0-1.700 4.500-3 10-3s10 1.300 10 3-4.500 3-10 3-10-1.300-10-3zM12.500 27l-2.500 6 3 1 2.500-6M35.500 27l2.500 6-3 1-2.500-6"/>',
   drill: '<path d="M18 26l5-17h2l5 17M13 26h22v3.500H13zM21.500 29.500V36l2.500 4 2.500-4v-6.500"/><path class="t" d="M21.800 13.500h4.400M20.500 18h7M19.200 22.500h9.600M21.800 13.500l5.700 4.500-8.300 4.500M21.500 33h5M9 29.500h4M35 29.500h4M10 34h7M31 34h7M13 38h6M29 38h6"/>',
-  factory: '<path d="M10 36V24.500l6.500-4v4l6.500-4v4h15V36zM27 24.500V11h3.500v13.500M33 24.500V15h3v9.500"/><path class="t" d="M27 14.500h3.500M33 18h3M10 28.500h28M14 32h3M20 32h3M26 32h3M32 32h3"/>',
+  works: '<path d="M10 36V24.500l6.500-4v4l6.500-4v4h15V36zM27 24.500V11h3.500v13.500M33 24.500V15h3v9.500"/><path class="t" d="M27 14.500h3.500M33 18h3M10 28.500h28M14 32h3M20 32h3M26 32h3M32 32h3"/>',
   farm: '<g transform="translate(0 -2.500)"><path d="M9 32a15 15 0 0 1 30 0zM9 32h30v4H9zM24 32v-7.500M24 28c0-3.300 2-5 5.500-5 0 3.300-2 5-5.500 5zM24 30.500c0-2.800-1.800-4.300-5-4.300 0 2.800 1.800 4.300 5 4.300z"/><path class="t" d="M24 17v5M24 17c-6 3-9 8-9 15M24 17c6 3 9 8 9 15M12 23h7M29.500 23H36"/></g>',
   reactor: '<circle cx="24" cy="24" r="13.500"/><circle cx="24" cy="24" r="5"/><path d="M24 7v3.500M24 37.500V41M7 24h3.500M37.500 24H41"/><path class="t" d="M24 15.500v3.500M24 29v3.500M15.500 24H19M29 24h3.500M18 18l2.500 2.500M30 18l-2.500 2.500M18 30l2.500-2.500M30 30l-2.500-2.500"/>',
   refinery: '<path d="M11 36V19a4 4 0 0 1 8 0v17M22 36V14a3 3 0 0 1 6 0v22M31 36V25h7v11M8 36h32"/><path class="t" d="M11 22h8M11 28h8M22 18h6M22 24h6M19 32h3M28 29h3M34.500 25v-5h-6.500M31 30h7"/>',
@@ -369,8 +369,8 @@ const DRAWN = {
   grid: '<path d="M10 37l4-8h20l4 8zM17 29l2-7h9l3 7zM26.500 22l11-8.500-1.300-1.800L23.500 21"/><path class="t" d="M21 21l11.500-9M16 33h16M21 25.500h7M34 22.500l5-4M12 25V18M9.500 20.500L12 18l2.500 2.500"/>',
   shield: '<path d="M24 7.500l14 8.200v16.600l-14 8.200-14-8.200V15.700z"/><circle cx="24" cy="24" r="6"/><path class="t" d="M24 13l9.500 5.500v11L24 35l-9.500-5.500v-11zM24 7.500V13M38 15.700l-4.500 2.800M38 32.300l-4.500-2.800M24 40.500V35M10 32.300l4.500-2.800M10 15.700l4.500 2.800"/>',
 };
-// A category shows its best-known building.
-const FACE = { defence: 'shield', production: 'factory', food: 'farm', fun: 'arena', military: 'academy', ideology: 'temple', research: 'lab' };
+// A category shows its best-known building; production has a picture of its own.
+const FACE = { defence: 'shield', production: 'works', food: 'farm', fun: 'arena', military: 'academy', ideology: 'temple', research: 'lab' };
 const icon = (cat, id = FACE[cat]) => `<i class="ico ${cat}"><svg viewBox="0 0 48 48" aria-hidden="true">${DRAWN[id]}</svg></i>`;
 const chip = (e) => (e === null ? '' : `<i class="chip" style="background:${state.empires[e].color}"></i>`);
 /** A picture row that is one button: title, what it does, the terms, and why not if it is refused. */
@@ -423,10 +423,10 @@ const many = (name, n) => (n === 1 ? name : name.endsWith('y') ? `${name.slice(0
 /** The next step of a world's development, as one slim row. */
 function developRow(b, i) {
   const { work } = b, now = `World level ${b.level} of ${G.MAX_LEVEL}`;
-  if (work?.what === 'level') return `<div class="card develop"><b>Developing to level ${b.level + 1}</b><small>${span(work.at - state.day)} left</small>${progress(work.at - state.day, G.workDays(state, b, G.DEVELOP_DAYS), 'Development')}</div>`;
+  if (work?.what === 'level') return `<div class="card develop"><b>Developing to level ${b.level + 1}</b><small>${span(work.at - state.day)} left</small>${progress(work.at - state.day, G.DEVELOP_DAYS, 'Development')}</div>`;
   if (b.owner !== ME || b.level >= G.MAX_LEVEL) return `<div class="card develop"><b>${now}</b></div>`;
   const c = G.upgradeCost(b), no = work || G.shortfall(state, ME, c);
-  return `<div class="card develop"><b>${now}</b><small>${cost(c, state.empires[ME])} in ${span(G.workDays(state, b, G.DEVELOP_DAYS))}</small><button type="button" data-act="upgrade" data-n="${i}" ${no ? 'disabled' : ''}>Develop</button></div>`;
+  return `<div class="card develop"><b>${now}</b><small>${cost(c, state.empires[ME])} in ${span(G.DEVELOP_DAYS)}</small><button type="button" data-act="upgrade" data-n="${i}" ${no ? 'disabled' : ''}>Develop</button></div>`;
 }
 
 // One colour per species: the empires' own first, then those who arrived.
@@ -460,7 +460,7 @@ const MARKS = {
 function raiseButton(b, id) {
   const o = G.BUILDINGS[id], n = G.levelOf(b, id), c = G.raiseCost(b, id), full = n >= G.BUILDING_MAX, [mark, path] = MARKS[n ? 'level' : 'slot'];
   const no = G.canRaise(state, b, id), purse = state.empires[ME];
-  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" ${no || b.work || G.shortfall(state, ME, c) ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="${o.cat}">Level ${n}</small>` : ''}${full ? effects(id, n) : effects(id, 1, n)}<small>${no ?? `${cost(c, purse)} in ${span(G.workDays(state, b, o.days))}`}</small></span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
+  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" ${no || b.work || G.shortfall(state, ME, c) ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="level">Level ${n}</small>` : ''}${full ? effects(id, n) : effects(id, 1, n)}<small>${no ?? `${cost(c, purse)} in ${span(o.days)}`}</small></span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
 }
 
 /** The building slots of a world, and under them what can be built or upgraded, one category at a time. */
@@ -470,14 +470,14 @@ function slotColumn(b, i) {
   let html = `<h2>Buildings<small>${Math.max(0, b.slots - used)} of ${b.slots} slots free</small></h2><div class="slots">`;
   for (const id of [...built, ...coming]) {
     const it = G.BUILDINGS[id], n = G.levelOf(b, id);
-    html += `<button class="tile" type="button" data-act="cat" data-n="${it.cat}" >${icon(it.cat, id)}<span><b>${it.name}</b>${n ? `<small class="${it.cat}">Level ${n}</small>` : ''}${job === id ? `<small><span class="hot">${n ? 'Upgrading' : 'Building'}</span> ${span(left)} left</small>` : effects(id, n)}</span>${job === id ? progress(left, G.workDays(state, b, it.days), it.name) : ''}</button>`;
+    html += `<button class="tile" type="button" data-act="cat" data-n="${it.cat}" >${icon(it.cat, id)}<span><b>${it.name}</b>${n ? `<small class="level">Level ${n}</small>` : ''}${job === id ? `<small><span class="hot">${n ? 'Upgrading' : 'Building'}</span> ${span(left)} left</small>` : effects(id, n)}</span>${job === id ? progress(left, it.days, it.name) : ''}</button>`;
   }
   html += '<i class="tile free"></i>'.repeat(Math.max(0, b.slots - used)) + `</div>${developRow(b, i)}`;
   html += tabs('cat', Object.fromEntries(Object.entries(G.CATEGORIES).map(([id, name]) => [id, `${icon(id)}<small>${name}</small>`])), cat);
   const ids = Object.keys(G.BUILDINGS).filter((id) => G.BUILDINGS[id].cat === cat && (built.includes(id) || (mine && (!G.BUILDINGS[id].people || TYPES[b.type].habitable))));
   html += `<div class="picks ${cat}">`;
   if (mine) html += ids.map((id) => raiseButton(b, id)).join('');
-  else for (const id of ids) html += `<div class="card mini">${icon(cat, id)}<div><b>${G.BUILDINGS[id].name}</b><small>Level ${G.levelOf(b, id)}</small>${effects(id, G.levelOf(b, id))}</div></div>`;
+  else for (const id of ids) html += `<div class="card mini">${icon(cat, id)}<div><b>${G.BUILDINGS[id].name}</b><small class="level">Level ${G.levelOf(b, id)}</small>${effects(id, G.levelOf(b, id))}</div></div>`;
   if (!ids.length) html += `<p>${mine ? 'Nothing of this kind can stand here: it needs a habitable world.' : 'No building of this kind here.'}</p>`;
   return `${html}</div>`;
 }

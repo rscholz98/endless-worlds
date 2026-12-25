@@ -1,6 +1,7 @@
 /* Black glass, warm ink, one amber. Buttons are outlined in ink and fill when touched; amber is solid and
    means it spends or goes ahead; ink is solid and means selected. What only informs has no outline. */
 :root {
+  --bar: 66px; /* height of the top bar, kept up to date by main.js: it wraps when narrow */
   --pane: #0b0a09f5; --lift: #171513; --ink: #e6dfd2; --dim: #a39c90; --line: #e6dfd224;
   --btn: #0b0a09; --btn-over: #2b2722; --edge: #a0937e;
   --hot: #d9a055; --hot-over: #ecb972; --hot-ink: #171006; --mine: #86bfb0; --bad: #dd8672; --on: #e6dfd2; --on-ink: #14110d;
@@ -91,7 +92,7 @@ meter::-moz-meter-bar { background: var(--mine); } meter:-moz-meter-sub-optimum:
 .card.slot > img { width: 100%; aspect-ratio: 16 / 5.4; opacity: .45; }
 
 /* ---- side panel ---- */
-#panel { position: fixed; right: 18px; top: 84px; width: 340px; max-height: calc(100dvh - 110px); overflow: auto; scrollbar-gutter: stable; background: var(--pane); border: 1px solid var(--line); border-radius: 2px; padding: 18px 8px 18px 18px; }
+#panel { position: fixed; right: 18px; top: calc(var(--bar) + 18px); width: 340px; max-height: calc(100dvh - var(--bar) - 44px); overflow: auto; scrollbar-gutter: stable; background: var(--pane); border: 1px solid var(--line); border-radius: 2px; padding: 18px 8px 18px 18px; }
 #panel h2 { font-size: 28px; font-weight: 300; line-height: 1.15; }
 #panel h3 { font-size: 16px; margin: 20px 0 6px; }
 #panel p { color: var(--dim); }
@@ -105,7 +106,7 @@ meter::-moz-meter-bar { background: var(--mine); } meter:-moz-meter-sub-optimum:
 #panel .facts { margin-top: 12px; }
 
 /* ---- the world menu: the live planet shows through the first column's window ---- */
-#manage { position: fixed; inset: 84px 18px 18px; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 6.4fr) minmax(0, 4fr); border: 1px solid var(--line); border-radius: 2px; overflow: clip; pointer-events: none; }
+#manage { position: fixed; inset: calc(var(--bar) + 18px) 18px 18px; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 6.4fr) minmax(0, 4fr); border: 1px solid var(--line); border-radius: 2px; overflow: clip; pointer-events: none; }
 #manage:not([hidden]) { animation: open .24s cubic-bezier(.16, 1, .3, 1); }
 @keyframes open { from { opacity: 0; clip-path: inset(0 0 12% 0); } to { opacity: 1; clip-path: inset(0); } }
 #manage .first { display: flex; flex-direction: column; min-height: 0; }
@@ -139,15 +140,20 @@ meter::-moz-meter-bar { background: var(--mine); } meter:-moz-meter-sub-optimum:
 .ico { display: block; flex: none; width: 60px; aspect-ratio: 1; border: 1px solid color-mix(in oklab, var(--c) 60%, transparent); border-radius: 50%; color: var(--c); background: color-mix(in oklab, var(--c) 9%, transparent); }
 .ico svg { display: block; width: 100%; padding: 3%; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
 .ico .t { stroke-width: .8; opacity: .65; }
-.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 6px; }
-.tile { display: grid; grid-template-columns: 38px 1fr; gap: 10px; align-items: center; padding: 7px 9px; text-align: left; background: var(--lift); border-color: #e6dfd233; }
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr)); grid-auto-rows: 56px; gap: 6px; }
+.tile { position: relative; overflow: hidden; white-space: nowrap; display: grid; grid-template-columns: 38px 1fr; gap: 10px; align-items: center; padding: 7px 9px; text-align: left; background: var(--lift); border-color: #e6dfd233; }
 .tile .ico { width: 38px; }
 .tile b { margin-right: 6px; line-height: 1.2; }
 .tile small { font-size: 12px; line-height: 1.3; }
-.tile small[class] { display: inline; color: var(--c); }
+.tile b + small:not(.gains) { display: inline; color: var(--c); }
 .tile .hot::after { content: none; }
-.tile.free { min-height: 34px; border: 1px dashed #e6dfd233; border-radius: 2px; background: none; }
-.develop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 9px 7px 12px; }
+.tile.free { border: 1px dashed #e6dfd233; border-radius: 2px; background: none; }
+/* Progress runs along the bottom edge, so it never changes the height. */
+:is(.tile, .develop) progress { position: absolute; inset: auto 0 0; height: 3px; margin: 0; border-radius: 0; }
+.gain + .gain { margin-left: 5px; }
+.gain.yes { color: #7fd48a; }
+.gain .res { --res: currentColor; margin-right: 2px; }
+.develop { position: relative; min-height: 52px; display: flex; align-items: center; gap: 4px 12px; padding: 7px 9px 7px 12px; }
 .develop b { font-size: 14px; }
 .develop small { flex: 1; }
 /* Tabs: the open one is filled and joined to what it shows. */
@@ -164,8 +170,8 @@ meter::-moz-meter-bar { background: var(--mine); } meter:-moz-meter-sub-optimum:
 .tabs.cat .ico { width: 44px; }
 .tabs.cat button[aria-pressed=true] { background: var(--lift); border-top: 1px solid var(--ink); color: var(--ink); }
 .tabs.cat button[aria-pressed=true] small { color: var(--ink); }
-.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 6px; padding: 10px; border-radius: 0; background: var(--lift); }
-.picks .act { display: grid; min-height: 67px; grid-template-columns: 42px 1fr 54px; gap: 10px; align-items: center; margin: 0; padding: 7px; border-color: #a0937e8c; }
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 6px; padding: 10px; border-radius: 0; background: var(--lift); }
+.picks .act { display: grid; height: 74px; grid-template-columns: 42px 1fr 54px; gap: 10px; align-items: center; margin: 0; padding: 7px; border-color: #a0937e8c; }
 .picks .act:hover:not(:disabled) { background: var(--btn-over); border-color: var(--ink); }
 .picks .act:disabled, .picks .card { background: var(--btn); border: 1px solid #a0937e4d; }
 .picks .act:disabled .ico { filter: grayscale(1); opacity: .5; }
@@ -173,10 +179,10 @@ meter::-moz-meter-bar { background: var(--mine); } meter:-moz-meter-sub-optimum:
 .picks .ico { width: 42px; }
 .picks .act > span > small { font-size: 12px; line-height: 1.35; }
 .picks .act > span:not(.mark) { min-width: 0; white-space: nowrap; }
-.picks .lack { color: var(--bad); --res: currentColor; }
+.lack { color: var(--bad); --res: currentColor; }
 .picks .act:disabled b { color: var(--dim); }
-.picks b + small[class] { display: inline; margin-left: 8px; }
-.picks .act:not(:disabled) b + small[class] { color: var(--c); }
+.picks b + small:not(.gains) { display: inline; margin-left: 8px; }
+.picks .act:not(:disabled) b + small:not(.gains) { color: var(--c); }
 .mark { display: grid; justify-items: center; gap: 1px; padding: 6px 2px; border-radius: 2px; text-align: center; background: var(--hot); color: var(--hot-ink); }
 .mark svg { width: 22px; }
 .mark small { font-size: 12px; color: inherit; }
@@ -240,10 +246,6 @@ dialog .effect { color: var(--hot); }
 body.titled :is(#bar, #panel, #log, #labels, #manage), body:not(.titled) #title { display: none; }
 
 @media (prefers-reduced-motion: reduce) { #manage:not([hidden]) { animation: none; } button { transition: none; } }
-@media (max-width: 1420px) { /* the top bar takes two lines */
-  #manage { top: 126px; }
-  #panel { top: 126px; max-height: calc(100dvh - 144px); }
-}
 @media (max-width: 1200px) {
   .yields { grid-template-columns: repeat(2, 1fr); }
   .ship { grid-template-columns: 72px 1fr; padding: 0 0 10px; }
@@ -253,7 +255,7 @@ body.titled :is(#bar, #panel, #log, #labels, #manage), body:not(.titled) #title 
 }
 @media (max-width: 900px) {
   #stock { order: 3; flex-basis: 100%; margin-left: 0; }
-  #manage { inset: 132px 10px 10px; display: block; overflow: hidden auto; scrollbar-gutter: stable; pointer-events: auto; }
+  #manage { inset: calc(var(--bar) + 14px) 10px 10px; display: block; overflow: hidden auto; scrollbar-gutter: stable; pointer-events: auto; }
   #manage .first { min-height: auto; }
   #manage .portrait { height: 36dvh; pointer-events: none; }
   #manage .about, #manage .col { overflow: visible; max-height: none; padding-right: 24px; }
@@ -265,13 +267,12 @@ body.titled :is(#bar, #panel, #log, #labels, #manage), body:not(.titled) #title 
   .picks .act { grid-template-columns: 30px 1fr 54px; gap: 5px; padding: 7px 4px; }
   .picks .ico { width: 30px; }
   .picks .cost + .cost { margin-left: 2px; }
-  .picks b + small[class] { margin-left: 5px; }
+  .picks b + small:not(.gains) { margin-left: 5px; }
   #panel { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 40dvh; }
   #log { display: none; }
   #stock { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; }
   #stock .res { display: none; }
   #stock dd { font-size: 15px; white-space: nowrap; }
   #stock small { font-size: 12px; }
-  #manage { top: 206px; }
 }
-@media (max-width: 380px) { .picks .act > span > small { font-size: 11px; } }
+@media (max-width: 380px) { .develop { min-height: 90px; } .picks .act > span > small { font-size: 11px; } }

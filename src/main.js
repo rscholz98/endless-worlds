@@ -50,6 +50,7 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
+new ResizeObserver(() => document.documentElement.style.setProperty('--bar', `${$('bar').offsetHeight}px`)).observe($('bar'));
 resize();
 
 // ---- session -------------------------------------------------------------
@@ -324,10 +325,22 @@ const STOCKS = {
   influence: '<path d="M3 18h18M4 14.500L3 6.500l5 3.500 4-6 4 6 5-3.500-1 8z"/>',
   rare: '<path d="M7 4h10l4 5.500L12 21 3 9.500z"/><path d="M3 9.500h18M9 9.500L12 21l3-11.500"/>',
   tech: '<path d="M9.500 3h5M10.500 3v6.500L5 19a1.500 1.500 0 0 0 1.300 2h11.400a1.500 1.500 0 0 0 1.300-2l-5.500-9.500V3M8 15h8"/>',
+  happy: '<circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.900 2.400 2.800 4 2.800s3-.9 4-2.800M9 9.300v.4M15 9.300v.4"/>',
 };
 const stock = (k) => `<i class="res ${k}">${svg(STOCKS[k])}</i>`;
 /** A price. With a purse, what that purse cannot pay is marked. */
 const cost = (c, purse) => Object.entries(c).map(([k, v]) => { const lack = purse && purse[k] < v; return `<span class="cost${lack ? ' lack' : ''}">${stock(k)}${v}<span class="sr"> ${G.NAMES[k]}${lack ? ', not enough' : ''}</span></span>`; }).join(' ');
+// How the effects of a building read: [before the number, after it].
+const GIVES = { happy: ['', '%'], joy: ['', '% all worlds'], guard: ['Guards ', ' bn'], def: ['+', ' defence'], guns: ['+', '% guns'] };
+/** What n levels of a building bring, gains in green and losses in red. from: the level it stands at, when this shows only the next one. */
+function effects(id, n, from = 0) {
+  const o = G.BUILDINGS[id], parts = Object.entries(o.gives ?? {}).map(([k, per]) => {
+    const v = Math.round(per * n * 10) / 10, mood = k === 'happy' || k === 'joy', sign = v < 0 ? '−' : mood || !GIVES[k] ? '+' : '', [pre, post] = GIVES[k] ?? ['', ''];
+    return `<span class="gain ${v < 0 ? 'no' : 'yes'}">${mood ? stock('happy') : GIVES[k] ? '' : stock(k)}${sign}${pre}${Math.abs(v)}${post}<span class="sr"> ${mood ? 'happiness' : GIVES[k] ? '' : `${G.NAMES[k]} a year`}</span></span>`;
+  });
+  if (o.note) parts.push(`<span class="gain yes">${o.note(from + n, from)}</span>`);
+  return `<small class="gains">${parts.join(' ')}</small>`;
+}
 const owner = (e) => (e === null ? 'Unclaimed' : state.empires[e].name);
 const list = (names) => new Intl.ListFormat('en').format(names);
 const { span } = G;
@@ -366,6 +379,9 @@ const opt = (name, n, picture, title, does, terms, problem) =>
 const act = (name, n, title, sub, problem) =>
   `<button class="act" type="button" data-act="${name}" data-n="${n}" ${problem ? 'disabled' : ''}>${title}<small>${problem ?? sub}</small></button>`;
 
+/** Whether a happiness is on the move. */
+const trend = (now, goal, before = '') => (Math.abs(goal - now) < 0.5 ? '' : `${before}${goal > now ? 'rising' : 'falling'}`);
+
 function worldFacts(b) {
   const y = G.yieldOf(b.owner === null ? { ...b, level: 1, pop: 0 } : b, b.owner === null ? undefined : G.mods(state, b));
   const facts = [['Held by', chip(b.owner) + owner(b.owner)]], idle = G.unrest(state, b);
@@ -373,9 +389,9 @@ function worldFacts(b) {
   if (b.owner !== null) {
     if (b.pop) facts.push(['People', billions(b.pop)]);
     facts.push(['Defence', `${num(b.def)} of ${G.maxDef(b)}`]);
-    const goal = G.stabilityGoal(state, b), now = Math.round(b.stab);
-    facts.push(['Stability', `${now}%${goal > now ? ', rising' : goal < now ? ', falling' : ''}`]);
-    meter = `<meter min="0" max="100" low="40" high="70" optimum="100" value="${now}" aria-label="Stability"></meter>`;
+    const now = Math.round(b.stab);
+    facts.push(['Happiness', `${now}%${trend(b.stab, G.happinessGoal(state, b), ', ')}`]);
+    meter = `<meter min="0" max="100" low="40" high="70" optimum="100" value="${now}" aria-label="Happiness"></meter>`;
   }
   const gains = Object.keys(G.NAMES).filter((k) => y[k] > 0).map((k) => `<li>${stock(k)}<b>${rate(y[k])}</b><small>${cap(G.NAMES[k])}</small></li>`).join('');
   return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${meter}
@@ -409,8 +425,8 @@ function developRow(b, i) {
   const { work } = b, now = `World level ${b.level} of ${G.MAX_LEVEL}`;
   if (work?.what === 'level') return `<div class="card develop"><b>Developing to level ${b.level + 1}</b><small>${span(work.at - state.day)} left</small>${progress(work.at - state.day, G.workDays(state, b, G.DEVELOP_DAYS), 'Development')}</div>`;
   if (b.owner !== ME || b.level >= G.MAX_LEVEL) return `<div class="card develop"><b>${now}</b></div>`;
-  const c = G.upgradeCost(b), no = work ? 'Builders are busy' : G.shortfall(state, ME, c);
-  return `<div class="card develop"><b>${now}</b><small>${no ? `<span class="no">${no}</span>` : `${cost(c)} in ${span(G.workDays(state, b, G.DEVELOP_DAYS))}`}</small><button type="button" data-act="upgrade" data-n="${i}" ${no ? 'disabled' : ''}>Develop</button></div>`;
+  const c = G.upgradeCost(b), no = work || G.shortfall(state, ME, c);
+  return `<div class="card develop"><b>${now}</b><small>${cost(c, state.empires[ME])} in ${span(G.workDays(state, b, G.DEVELOP_DAYS))}</small><button type="button" data-act="upgrade" data-n="${i}" ${no ? 'disabled' : ''}>Develop</button></div>`;
 }
 
 // One colour per species: the empires' own first, then those who arrived.
@@ -428,10 +444,10 @@ function speciesCard(id, share, pop, look = '') {
 /** Who lives here, and how well their needs are met. */
 function peopleTab(b) {
   if (!TYPES[b.type].habitable) return `<p>Nobody lives here. ${state.species[b.owner].name} work the outpost in shifts.</p>`;
-  const g = G.growthOf(state, b), folk = Object.entries(b.folk).sort((x, y) => y[1] - x[1]), care = G.careOf(b), eats = G.eatenOn(state, b), grown = G.yieldOf(b, G.mods(state, b)).food;
+  const g = G.growthOf(state, b), folk = Object.entries(b.folk).sort((x, y) => y[1] - x[1]), { fun, military } = G.needsOf(b), eats = G.eatenOn(state, b), grown = G.yieldOf(b, G.mods(state, b)).food;
   const need = (cat, name, have, want, text) => `<li>${icon(cat)}<b>${name}</b><small class="${have < want ? 'no' : ''}">${text}</small><meter min="0" max="1" low="0.7" high="0.99" optimum="1" value="${want ? Math.min(1, have / want) : 1}" aria-label="${name}"></meter></li>`;
   return `<dl class="facts"><dt>People</dt><dd>${billions(b.pop)}</dd><dt>Room for</dt><dd>${billions(G.popCap(b))}</dd><dt>Growth a year</dt><dd>${g > 0 ? `+${billions(g * G.YEAR)}` : 'None'}</dd></dl>
-    <h2>Needs</h2><ul class="needs">${need('food', 'Food', grown, eats, `${(grown * G.YEAR).toFixed(1)} of ${(eats * G.YEAR).toFixed(1)} a year`)}${need('fun', 'Entertainment', care.fun, b.pop, `for ${care.fun} of ${billions(b.pop)}`)}${need('military', 'Military', care.military, b.pop, `for ${care.military} of ${billions(b.pop)}`)}</ul>
+    <h2>Needs</h2><ul class="needs">${need('food', 'Food', grown, eats, `${(grown * G.YEAR).toFixed(1)} of ${(eats * G.YEAR).toFixed(1)} a year`)}${need('fun', 'Entertainment', fun.have, fun.want, fun.want ? `+${fun.have}% of ${fun.want.toFixed(1)}% happiness` : 'Not needed yet')}${need('military', 'Military', military.have, military.want, `for ${military.have} of ${billions(b.pop)}`)}</ul>
     <h2>Species</h2><div class="mix" aria-hidden="true">${folk.map(([id, x]) => `<i style="flex:${x};background:${kin(id)}"></i>`).join('')}</div>${folk.map(([id, x]) => speciesCard(id, x, b.pop)).join('')}`;
 }
 
@@ -440,11 +456,11 @@ const MARKS = {
   slot: ['New slot', '<rect x="3.5" y="3.5" width="17" height="17" stroke-dasharray="3.5 2.6"/><path d="M12 8v8M8 12h8"/>'],
   level: ['Upgrade', '<path d="M5 13l7-7 7 7M5 19l7-7 7 7"/>'],
 };
-/** One button that builds a building or raises it a level, with what that requires. Always two rows, so every card is equally tall. */
+/** One button that builds a building or raises it a level, with what that requires. Always three rows, so every card is equally tall. */
 function raiseButton(b, id) {
   const o = G.BUILDINGS[id], n = G.levelOf(b, id), c = G.raiseCost(b, id), full = n >= G.BUILDING_MAX, [mark, path] = MARKS[n ? 'level' : 'slot'];
   const no = G.canRaise(state, b, id), purse = state.empires[ME];
-  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" title="${full ? o.does(n) : n ? `Level ${n + 1}: ${o.does(n + 1)}` : o.does(1)}" ${no || b.work || G.shortfall(state, ME, c) ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="${o.cat}">Level ${n}</small>` : ''}<small>${no ?? `${cost(c, purse)} in ${span(G.workDays(state, b, o.days))}`}</small></span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
+  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" ${no || b.work || G.shortfall(state, ME, c) ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="${o.cat}">Level ${n}</small>` : ''}${full ? effects(id, n) : effects(id, 1, n)}<small>${no ?? `${cost(c, purse)} in ${span(G.workDays(state, b, o.days))}`}</small></span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
 }
 
 /** The building slots of a world, and under them what can be built or upgraded, one category at a time. */
@@ -454,14 +470,14 @@ function slotColumn(b, i) {
   let html = `<h2>Buildings<small>${Math.max(0, b.slots - used)} of ${b.slots} slots free</small></h2><div class="slots">`;
   for (const id of [...built, ...coming]) {
     const it = G.BUILDINGS[id], n = G.levelOf(b, id);
-    html += `<button class="tile" type="button" data-act="cat" data-n="${it.cat}" >${icon(it.cat, id)}<span><b>${it.name}</b>${n ? `<small class="${it.cat}">Level ${n}</small><small>${it.does(n)}</small>` : ''}${job === id ? `<small><span class="hot">${n ? 'Upgrading' : 'Building'}</span> ${span(left)} left</small>${progress(left, G.workDays(state, b, it.days), it.name)}` : ''}</span></button>`;
+    html += `<button class="tile" type="button" data-act="cat" data-n="${it.cat}" >${icon(it.cat, id)}<span><b>${it.name}</b>${n ? `<small class="${it.cat}">Level ${n}</small>` : ''}${job === id ? `<small><span class="hot">${n ? 'Upgrading' : 'Building'}</span> ${span(left)} left</small>` : effects(id, n)}</span>${job === id ? progress(left, G.workDays(state, b, it.days), it.name) : ''}</button>`;
   }
   html += '<i class="tile free"></i>'.repeat(Math.max(0, b.slots - used)) + `</div>${developRow(b, i)}`;
   html += tabs('cat', Object.fromEntries(Object.entries(G.CATEGORIES).map(([id, name]) => [id, `${icon(id)}<small>${name}</small>`])), cat);
   const ids = Object.keys(G.BUILDINGS).filter((id) => G.BUILDINGS[id].cat === cat && (built.includes(id) || (mine && (!G.BUILDINGS[id].people || TYPES[b.type].habitable))));
   html += `<div class="picks ${cat}">`;
   if (mine) html += ids.map((id) => raiseButton(b, id)).join('');
-  else for (const id of ids) html += `<div class="card mini">${icon(cat, id)}<div><b>${G.BUILDINGS[id].name}</b><small>Level ${G.levelOf(b, id)}: ${G.BUILDINGS[id].does(G.levelOf(b, id))}</small></div></div>`;
+  else for (const id of ids) html += `<div class="card mini">${icon(cat, id)}<div><b>${G.BUILDINGS[id].name}</b><small>Level ${G.levelOf(b, id)}</small>${effects(id, G.levelOf(b, id))}</div></div>`;
   if (!ids.length) html += `<p>${mine ? 'Nothing of this kind can stand here: it needs a habitable world.' : 'No building of this kind here.'}</p>`;
   return `${html}</div>`;
 }
@@ -638,8 +654,9 @@ function fill(el, html) {
 function draw() {
   if (!playing) return;
   const me = state.empires[ME], inc = G.income(state, ME);
-  const next = G.techNext(state, ME);
+  const next = G.techNext(state, ME), mood = G.happiness(state, ME);
   $('stock').innerHTML = Object.keys(G.NAMES).filter((k) => k !== 'tech').map((k) => `<div><dt>${stock(k)}${cap(G.NAMES[k])}</dt><dd>${num(me[k])} <small class="${inc[k] < 0 ? 'no' : ''}">${rate(inc[k])}</small></dd></div>`).join('')
+    + `<div><dt>${stock('happy')}Happiness</dt><dd class="${mood.now < 50 ? 'no' : ''}">${Math.round(mood.now)}% <small>${trend(mood.now, mood.goal)}</small></dd></div>`
     + `<div><dt>${stock('tech')}Technology</dt><dd>Level ${G.techLevel(state, ME)} <small>${next === null ? 'highest' : `${num(me.tech)} of ${next}`}</small></dd></div>`;
   $('fleets-button').setAttribute('aria-pressed', listing);
   $('day').textContent = `${when(state.day)}, month ${(state.day % G.YEAR) * (12 / G.YEAR) + 1}`;

@@ -28,7 +28,7 @@ export const EVENTS = {
   blight: { title: () => 'Crop blight', text: (s, ev) => `A fungus has spread through the stores and fields of ${ev.world}.`, effect: () => '−30 food', start: (s) => add(s, 'food', -30) },
   vein: { title: () => 'A rich vein', text: (s, ev) => `Miners on ${ev.world} have opened a cavern full of ore.`, effect: () => '+80 resources', start: (s) => add(s, 'ore', 80) },
   scholars: { title: () => 'Wandering scholars', text: (s, ev) => `A ship of scholars has settled on ${ev.world} and brought its library.`, effect: () => '+15 technology', start: (s) => add(s, 'tech', 15) },
-  strike: { title: () => 'General strike', text: (s, ev) => `The yards and offices of ${ev.world} stand empty. The workers want a share of what they build.`, effect: () => '−20% stability', start: (s) => calm(s, -20) },
+  strike: { title: () => 'General strike', text: (s, ev) => `The yards and offices of ${ev.world} stand empty. The workers want a share of what they build.`, effect: () => '−20% happiness on this world', start: (s) => calm(s, -20) },
   fever: { title: () => 'A new fever', text: (s, ev) => `An unknown illness moves from city to city on ${ev.world}.`, effect: () => '5% of its people die', start: (s) => { seat(s).pop *= 0.95; } },
   caravan: { title: () => 'A trading fleet', text: (s, ev) => `Merchants from beyond the map have stopped over ${ev.world} for a few days.`, effect: () => '+60 credits', start: (s) => add(s, 'credits', 60) },
 };

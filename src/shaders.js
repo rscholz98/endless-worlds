@@ -90,16 +90,17 @@ vec3 warp(vec3 p, float f){ return vec3(noise(p*f), noise(p*f+31.7), noise(p*f-1
 float height(vec3 p){
   vec3 s = p + uSeed;
 #if defined(TERRAN)
-  vec3 q = s + 0.35*warp(s,1.7) + 0.09*warp(s,6.0);
-  float h = fbm(q,1.35,9);
-  return h + 0.22*smoothstep(uSea-0.02,uSea+0.2,h)*ridged(q,4.5,6);
+  // Only the continents are warped. Warping the fine octaves too smears them into streaks where the warp folds.
+  vec3 q = s + 0.3*warp(s,1.7);
+  float h = fbm(q,1.35,3) + 0.25*fbm(s+0.02*warp(s,6.0)+5.0,11.3,6);
+  return h + 0.22*smoothstep(uSea-0.02,uSea+0.2,h)*ridged(s+0.06*warp(s,3.0),4.5,6);
 #elif defined(DESERT)
   vec3 q = s + 0.3*warp(s,1.5);
   float dunes = noise(vec3(q.x*30.0,q.y*110.0,q.z*30.0)+4.0*warp(s,9.0))*seen(110.0);
   float canyon = smoothstep(0.82,1.0,1.0-abs(noise(q*1.6))*2.4)*smoothstep(0.0,0.2,noise(s*1.1+5.0));
-  return fbm(q,1.4,9) + 0.12*ridged(q,5.0,5) + 0.012*dunes - 0.22*canyon + 0.12*craters(p,3.0,4);
+  return fbm(q,1.4,3) + 0.25*fbm(s+5.0,11.7,6) + 0.12*ridged(s+0.06*warp(s,3.0),5.0,5) + 0.012*dunes - 0.22*canyon + 0.12*craters(p,3.0,4);
 #elif defined(LAVA)
-  return 0.6*fbm(s+0.3*warp(s,2.0),2.0,8) + 0.25*ridged(s,5.0,5) + 0.12*craters(p,3.0,3);
+  return 0.6*(fbm(s+0.3*warp(s,2.0),2.0,3) + 0.25*fbm(s+5.0,16.7,5)) + 0.25*ridged(s,5.0,5) + 0.12*craters(p,3.0,3);
 #elif defined(ICE)
   return 0.25*fbm(s,2.0,8) - 0.1*ridged(s+0.25*warp(s,1.8),2.6,6) + 0.08*craters(p,4.0,4);
 #else

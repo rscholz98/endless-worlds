@@ -54,6 +54,7 @@ resize();
 let state, system, galaxy;
 let portraits = []; // a small picture of each world in the open system
 let inGalaxy = false, starId = 0, selected = null; // selected: body index, or null for the star itself
+let cluster = null; // the planet whose moons are zoomed in on, between the system and a single world
 let speed = 1, partial = 0, hintUntil = 0, playing = false;
 let order = null; // waiting for a star on the map: { mode: 'send', from, ships } | { mode: 'rally', from } | { mode: 'redirect', fleet }
 let listing = false; // the panel shows all fleets
@@ -105,6 +106,7 @@ function setView(map) {
   galaxy.group.visible = map;
   system.group.visible = !map;
   selected = null;
+  cluster = null;
   flight = null;
   $('panel').scrollTop = 0;
   $('view-button').textContent = map ? 'Back to system' : 'Star map';
@@ -123,7 +125,7 @@ function setView(map) {
   draw();
 }
 
-const targetPos = () => (inGalaxy ? galaxy.positions[starId] : selected === null ? new THREE.Vector3() : system.positions[selected]);
+const targetPos = () => (inGalaxy ? galaxy.positions[starId] : (selected ?? cluster) === null ? new THREE.Vector3() : system.positions[selected ?? cluster]);
 
 const managing = () => playing && !inGalaxy && selected !== null && !order && !listing && !state.over;
 
@@ -142,6 +144,35 @@ function focus(index) {
   const fill = win ? (Math.min(win.width, win.height) * (ringed ? 0.34 : 0.62)) / innerHeight : 0;
   const far = win ? r / Math.sin(Math.atan(fill * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))) : r * 5;
   flight = { t: 0, from: camera.position.clone().sub(p), look: controls.target.clone().sub(p), to: dir.normalize().multiplyScalar(far), min: r * 1.25 };
+}
+
+// A planet with moons is a cluster: one name on the system map, and a level of its own to zoom into.
+const moonsOf = (p) => star().bodies.flatMap((b, i) => (b.parent === p ? [i] : []));
+const clusterOf = (i) => { const top = star().bodies[i].parent ?? i; return moonsOf(top).length ? top : null; };
+
+function openCluster(p) {
+  cluster = p;
+  selected = null;
+  listing = false;
+  $('panel').scrollTop = 0;
+  draw();
+  const bodies = star().bodies, reach = Math.max(...moonsOf(p).map((i) => bodies[i].orbit));
+  const at = targetPos(), dir = at.clone().negate().normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.95).add(new THREE.Vector3(0, 0.5, 0)).normalize();
+  controls.minDistance = 0.01;
+  flight = { t: 0, from: camera.position.clone().sub(at), look: controls.target.clone().sub(at), to: dir.multiplyScalar(reach * 3.6), min: bodies[p].radius * 1.25 };
+}
+/** Choose a world: from the system a cluster is entered first, anywhere else the world's menu opens. */
+function pick(i) {
+  const c = clusterOf(i);
+  if (c !== null && c !== cluster && selected === null) return openCluster(c);
+  cluster = c;
+  focus(i);
+}
+/** One level up: world to its cluster, cluster or lone world to the system. */
+function back() {
+  if (selected !== null && cluster !== null) return openCluster(cluster);
+  cluster = null;
+  focus(null);
 }
 
 // ---- actions ---------------------------------------------------------------
@@ -191,7 +222,7 @@ const actions = {
   speed: (d) => { speed = Number(d.n); draw(); },
   star: (d) => chooseStar(Number(d.n)),
   goto: (d) => { endOrder(); listing = false; openStar(Number(d.n)); },
-  body: (d) => focus(d.n === '' ? null : Number(d.n)),
+  body: (d) => (d.n === '' ? back() : pick(Number(d.n))),
   settle: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME)),
   land: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME, true)),
   upgrade: (d) => attempt(G.upgrade(state, star().bodies[d.n], ME)),
@@ -236,7 +267,7 @@ document.addEventListener('click', (e) => {
 addEventListener('keydown', (e) => {
   if (!playing) return;
   if (e.key === 'Escape') {
-    if (order) actions.cancel(); else if (listing) actions.fleets(); else if (!inGalaxy) focus(null);
+    if (order) actions.cancel(); else if (listing) actions.fleets(); else if (!inGalaxy) back();
   }
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); actions.speed({ n: speed ? 0 : 1 }); }
   if (e.key === 'm') actions.view();
@@ -252,7 +283,7 @@ canvas.addEventListener('pointerup', (e) => {
   ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
   const hit = ray.intersectObjects([system.sun, ...system.worlds.map((w) => w.mesh)], false)[0];
   const body = hit && (hit.object.userData.body ?? null);
-  if (hit && body !== selected) focus(body);
+  if (hit && body !== selected) { if (body === null) { cluster = null; focus(null); } else pick(body); }
 });
 
 // ---- interface -------------------------------------------------------------
@@ -288,7 +319,7 @@ function manageView(b, i) {
   return `<div class="first"><div class="portrait">${state.log[0] ? `<small>Day ${state.log[0].day}: ${state.log[0].text}</small>` : ''}</div><div class="about">
       ${flareText(s)}<h1>${b.name}</h1><p>${t.label}${b.parent === null ? '' : ', moon'}. ${t.habitable ? 'Habitable.' : 'Not habitable: outpost only.'}</p>${worldFacts(b)}${b.owner === null ? '' : townsBlock(b, i)}
       <div class="row"><button type="button" data-act="body" data-n="${(i + n - 1) % n}">Previous world<small>${prev.name}</small></button><button type="button" data-act="body" data-n="${(i + 1) % n}">Next world<small>${next.name}</small></button></div>
-      <button class="act" type="button" data-act="body" data-n="">Back to ${s.name}<small>Esc</small></button></div></div>
+      <button class="act" type="button" data-act="body" data-n="">Back to ${cluster === null ? s.name : `${s.bodies[cluster].name} and its moons`}<small>Esc</small></button></div></div>
     <div class="col">${b.owner === null ? settleColumn(b, i) : peopleColumn(b) + slotColumn(b)}</div>
     <div class="col">${yardColumn(b)}</div>`;
 }
@@ -400,6 +431,26 @@ function tapPanel(s) {
   return html + `<p class="${s.tap && s.stability < 40 ? 'alarm' : ''}">${no ?? (s.tap ? `Nova in ${G.daysToNova(s)} days at this rate.` : 'Pays credits, ore and fuel each day, and wears the star down.')}</p>`;
 }
 
+const worldRow = (b, i) => {
+  const status = b.owner !== ME ? (b.owner === null ? 'Free' : owner(b.owner))
+    : b.work ? `${b.work.what === 'level' ? 'Developing' : `Building ${G.BUILDINGS[b.work.what].name.toLowerCase()}`}, ${days(b.work.at - state.day)}`
+      : b.queue.length ? `Shipyard: ${b.queue.length} ordered` : `${b.buildings.length} of ${b.slots} slots used`;
+  return `<button class="opt world" type="button" data-act="body" data-n="${i}"><img src="${portraits[i]}" alt="" width="128" height="128"><span><b>${b.name}</b><small>${chip(b.owner)}${status} · ${TYPES[b.type].label}${b.parent === null ? '' : ', moon'}</small></span></button>`;
+};
+const moonText = (n) => `${n} moon${n === 1 ? '' : 's'}`;
+/** One row for a planet and its moons: who holds how many of them. */
+function clusterRow(p) {
+  const s = star(), all = [p, ...moonsOf(p)].map((i) => s.bodies[i]);
+  const tally = [...new Set(all.map((b) => b.owner))].sort((a, b) => (a ?? 9) - (b ?? 9))
+    .map((e) => `${chip(e)}${all.filter((b) => b.owner === e).length} ${e === null ? 'free' : e === ME ? 'yours' : owner(e)}`).join(' · ');
+  return `<button class="opt world" type="button" data-act="body" data-n="${p}"><img src="${portraits[p]}" alt="" width="128" height="128"><span><b>${s.bodies[p].name} and ${moonText(all.length - 1)}</b><small>${tally}</small></span></button>`;
+}
+/** The side panel while zoomed in on a planet and its moons. */
+function clusterPanel() {
+  const s = star(), b = s.bodies[cluster], moons = moonsOf(cluster);
+  return `<h2>${b.name}</h2><p>${TYPES[b.type].label} with ${moonText(moons.length)}</p><h3>Worlds here</h3>${[cluster, ...moons].map((i) => worldRow(s.bodies[i], i)).join('')}${act('body', '', `Back to ${s.name}`, 'Esc')}`;
+}
+
 /** How the taking of this system stands, and what happens to worlds that fall. */
 function conquestBlock(s, tag) {
   const c = G.conquest(state, s, ME);
@@ -419,13 +470,8 @@ function starPanel() {
   html += '</dl>';
   if (s.find) html += `<p>Found here: ${G.FINDS[s.find.kind].name.toLowerCase()}, ${G.FINDS[s.find.kind].gain}.</p>`;
   html += conquestBlock(s, 'h3');
-  // Every world with its live picture; choosing one opens its menu.
-  if (!inGalaxy) html += `<h3>Worlds</h3>${s.bodies.map((b, i) => {
-    const status = b.owner !== ME ? (b.owner === null ? 'Free' : owner(b.owner))
-      : b.work ? `${b.work.what === 'level' ? 'Developing' : `Building ${G.BUILDINGS[b.work.what].name.toLowerCase()}`}, ${days(b.work.at - state.day)}`
-        : b.queue.length ? `Shipyard: ${b.queue.length} ordered` : `${b.buildings.length} of ${b.slots} slots used`;
-    return `<button class="opt world" type="button" data-act="body" data-n="${i}"><img src="${portraits[i]}" alt="" width="128" height="128"><span><b>${b.name}</b><small>${chip(b.owner)}${status} · ${TYPES[b.type].label}${b.parent === null ? '' : ', moon'}</small></span></button>`;
-  }).join('')}`;
+  // Planets with their live pictures; a planet with moons is one row that leads into its cluster.
+  if (!inGalaxy) html += `<h3>Worlds</h3>${s.bodies.map((b, i) => (b.parent !== null ? '' : moonsOf(i).length ? clusterRow(i) : worldRow(b, i))).join('')}`;
   if (n) {
     // Sliders, so that fifty ships are as quick to split as five.
     html += `<h3>Your fleet here</h3>${Object.entries(mine).filter(([, k]) => k).map(([k, have]) => {
@@ -507,7 +553,7 @@ function draw() {
     return fill($('manage'), manageView(star().bodies[selected], selected));
   }
   fill($('panel'), state.over ? `<h2>${state.over === 'won' ? 'The stars are yours' : 'Your light has gone out'}</h2><p>Day ${state.day}</p>${act('new', '', 'New universe', 'Start again')}`
-    : order ? orderPanel() : listing ? fleetsPanel() : starPanel());
+    : order ? orderPanel() : listing ? fleetsPanel() : cluster !== null && !inGalaxy ? clusterPanel() : starPanel());
 }
 
 const labels = new Map(), v = new THREE.Vector3();
@@ -555,9 +601,9 @@ function drawLabels() {
   const bodies = star().bodies, px = innerHeight * camera.projectionMatrix.elements[5] * 0.5;
   bodies.forEach((b, i) => {
     const p = system.positions[i], far = camera.position.distanceTo(p);
-    // A moon's name shows once there is room between it and its planet.
-    const room = b.parent === null || (b.orbit * px) / far > 60;
-    label(i, p, room && !hidden(p, i) ? b.name : '', b.owner === null ? null : state.empires[b.owner].color, i === selected, 'body', i, Math.min((b.radius * px) / far, innerHeight / 2.6) + 6);
+    // A moon is named only inside its cluster; from the system the planet speaks for all of them.
+    const moons = b.parent === null && cluster !== i ? moonsOf(i).length : 0, room = b.parent === null || b.parent === cluster;
+    label(i, p, room && !hidden(p, i) ? b.name + (moons ? ` · ${moonText(moons)}` : '') : '', b.owner === null ? null : state.empires[b.owner].color, i === selected, 'body', i, Math.min((b.radius * px) / far, innerHeight / 2.6) + 6);
   });
 }
 

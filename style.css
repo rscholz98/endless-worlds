@@ -238,8 +238,8 @@ dialog .effect { color: var(--hot); }
 #sure [data-act=start]:hover { background: #dd86721f; }
 
 /* ---- title ---- */
-#title { position: fixed; left: clamp(24px, 8vw, 130px); bottom: 14vh; max-width: 400px; }
-#title h1 { font-size: clamp(64px, 11vw, 150px); font-weight: 300; line-height: .95; letter-spacing: -.03em; margin-left: -.05em; }
+#title { position: fixed; left: clamp(24px, 8vw, 130px); bottom: 14vh; width: min(400px, 100vw - 48px); }
+#title h1 { font-size: clamp(40px, 5.5vw, 88px); font-weight: 300; line-height: 1; white-space: nowrap; margin-bottom: 24px; letter-spacing: -.03em; margin-left: -.05em; }
 #title p { margin: 14px 0 24px; font-size: 17px; }
 #title button { padding: 11px 18px; font-size: 17px; }
 #fatal { color: var(--bad); }

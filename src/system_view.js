@@ -40,6 +40,9 @@ const AIR = {
 
 const COLLAPSE = 7; // seconds a nova takes on screen
 
+/** Resolution of the 3D picture, 1 = full. Shared by every point of light, so they keep their size on screen. */
+export const uScale = { value: 1 };
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class SystemView {
@@ -187,7 +190,7 @@ export class SystemView {
   #ships() {
     // Each empire's fleet circles its anchorage as points of engine light; big ships shine brighter.
     // Buildings are warm station lights in low orbit around their world.
-    this.shipDots = new THREE.Points(new THREE.BufferGeometry(), this.#mat(glsl.starVert, glsl.starFrag, { uPx: { value: 2 } }, add));
+    this.shipDots = new THREE.Points(new THREE.BufferGeometry(), this.#mat(glsl.starVert, glsl.starFrag, { uPx: { value: 2 }, uScale }, add));
     this.shipDots.frustumCulled = false;
     this.group.add(this.shipDots);
     this.shipKey = '';

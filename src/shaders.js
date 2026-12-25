@@ -417,10 +417,10 @@ void main(){
 }`;
 
 export const starVert = /* glsl */ `
-attribute vec3 aCol; attribute float aMag; uniform float uPx; varying vec3 vCol;
+attribute vec3 aCol; attribute float aMag; uniform float uPx, uScale; varying vec3 vCol;
 void main(){
   vCol = aCol*min(aMag,1.6); vec4 v = viewMatrix*modelMatrix*vec4(position,1.0);
-  gl_Position = projectionMatrix*v; gl_PointSize = uPx*(1.3+1.5*min(aMag,1.4));
+  gl_Position = projectionMatrix*v; gl_PointSize = max(uPx*uScale*(1.3+1.5*min(aMag,1.4)),1.0);
 }`;
 export const starFrag = /* glsl */ `
 varying vec3 vCol;

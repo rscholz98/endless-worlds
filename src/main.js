@@ -7,9 +7,10 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as G from './game.js';
 import { TYPES } from './universe.js';
 import { describe } from './species.js';
-import { SystemView } from './system_view.js';
+import { SystemView, uScale } from './system_view.js';
 import { GalaxyView } from './galaxy_view.js';
 import { Sky } from './sky.js';
+import { nextScale } from './pace.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'worlds.save.1';
@@ -42,7 +43,7 @@ function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.setSize(w, h, false);
-  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setPixelRatio(renderer.getPixelRatio() * uScale.value);
   composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -649,10 +650,15 @@ function drawLabels() {
 
 // ---- loop --------------------------------------------------------------------
 let last = performance.now();
+const times = []; // recent frame times, to notice a slow computer
 const shift = [0, 0]; // how far the view is pushed off centre, in pixels
 function frame(now) {
   requestAnimationFrame(frame);
   if (!playing && now - last < 30) return; // the title screen barely moves: 30 fps is plenty
+  if (playing && times.push(now - last) === 30) {
+    const scale = nextScale(uScale.value, times.splice(0));
+    if (scale !== uScale.value) { uScale.value = scale; resize(); }
+  }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const before = state.day;
@@ -672,7 +678,7 @@ function frame(now) {
     if (Math.floor(state.day / 10) !== Math.floor(before / 10)) save();
   }
 
-  system.update(day, inGalaxy ? 0 : dt, state.empires, camera, selected, innerHeight * renderer.getPixelRatio());
+  system.update(day, inGalaxy ? 0 : dt, state.empires, camera, selected, innerHeight * renderer.getPixelRatio() * uScale.value);
   if (system.finished) { buildSystem(); draw(); }
   if (inGalaxy) galaxy.update(state, day);
   const to = targetPos();

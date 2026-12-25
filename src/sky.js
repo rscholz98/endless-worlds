@@ -1,7 +1,7 @@
 // The dark around everything: few faint stars, a barely visible dust band, now and then a distant nova.
 import * as THREE from 'three';
 import * as glsl from './shaders.js';
-import { blackbody, randomDir } from './system_view.js';
+import { blackbody, randomDir, uScale } from './system_view.js';
 
 export class Sky {
   constructor(renderer) {
@@ -74,7 +74,7 @@ export function points(pos, col, mag, extra = {}) {
   geo.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aMag', new THREE.Float32BufferAttribute(mag, 1));
   const p = new THREE.Points(geo, new THREE.ShaderMaterial({
-    vertexShader: glsl.starVert, fragmentShader: glsl.starFrag, uniforms: { uPx: { value: Math.min(devicePixelRatio, 1.5) } },
+    vertexShader: glsl.starVert, fragmentShader: glsl.starFrag, uniforms: { uPx: { value: Math.min(devicePixelRatio, 1.5) }, uScale },
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...extra,
   }));
   p.frustumCulled = false;

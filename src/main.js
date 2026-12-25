@@ -326,7 +326,8 @@ const STOCKS = {
   tech: '<path d="M9.500 3h5M10.500 3v6.500L5 19a1.500 1.500 0 0 0 1.300 2h11.400a1.500 1.500 0 0 0 1.300-2l-5.500-9.500V3M8 15h8"/>',
 };
 const stock = (k) => `<i class="res ${k}">${svg(STOCKS[k])}</i>`;
-const cost = (c) => Object.entries(c).map(([k, v]) => `<span class="cost">${stock(k)}${v}<span class="sr"> ${G.NAMES[k]}</span></span>`).join(' ');
+/** A price. With a purse, what that purse cannot pay is marked. */
+const cost = (c, purse) => Object.entries(c).map(([k, v]) => { const lack = purse && purse[k] < v; return `<span class="cost${lack ? ' lack' : ''}">${stock(k)}${v}<span class="sr"> ${G.NAMES[k]}${lack ? ', not enough' : ''}</span></span>`; }).join(' ');
 const owner = (e) => (e === null ? 'Unclaimed' : state.empires[e].name);
 const list = (names) => new Intl.ListFormat('en').format(names);
 const { span } = G;
@@ -439,11 +440,11 @@ const MARKS = {
   slot: ['New slot', '<rect x="3.5" y="3.5" width="17" height="17" stroke-dasharray="3.5 2.6"/><path d="M12 8v8M8 12h8"/>'],
   level: ['Upgrade', '<path d="M5 13l7-7 7 7M5 19l7-7 7 7"/>'],
 };
-/** One button that builds a building or raises it a level, with what that gives and costs. */
+/** One button that builds a building or raises it a level, with what that requires. Always two rows, so every card is equally tall. */
 function raiseButton(b, id) {
   const o = G.BUILDINGS[id], n = G.levelOf(b, id), c = G.raiseCost(b, id), full = n >= G.BUILDING_MAX, [mark, path] = MARKS[n ? 'level' : 'slot'];
-  const no = full ? null : (b.work && 'Builders are busy') || G.canRaise(state, b, id) || G.shortfall(state, ME, c);
-  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" ${no || full ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="${o.cat}">Level ${n}</small>` : ''}<small>${full ? o.does(n) : n ? `Level ${n + 1}: ${o.does(n + 1)}` : o.does(1)}</small>${full ? '<small>Fully upgraded</small>' : `<small>${cost(c)} in ${span(G.workDays(state, b, o.days))}</small>`}${no ? `<small class="no">${no}</small>` : ''}</span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
+  const no = G.canRaise(state, b, id), purse = state.empires[ME];
+  return `<button class="act pick" type="button" data-act="raise" data-n="${id}" title="${full ? o.does(n) : n ? `Level ${n + 1}: ${o.does(n + 1)}` : o.does(1)}" ${no || b.work || G.shortfall(state, ME, c) ? 'disabled' : ''}>${icon(o.cat, id)}<span><b>${o.name}</b>${n ? `<small class="${o.cat}">Level ${n}</small>` : ''}<small>${no ?? `${cost(c, purse)} in ${span(G.workDays(state, b, o.days))}`}</small></span>${full ? '' : `<span class="mark">${svg(path)}<small>${mark}</small></span>`}</button>`;
 }
 
 /** The building slots of a world, and under them what can be built or upgraded, one category at a time. */

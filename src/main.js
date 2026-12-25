@@ -186,7 +186,7 @@ const chosenShips = () => Object.fromEntries(Object.entries(star().ships[ME]).ma
 const actions = {
   new: () => { begin(G.newGame(Math.floor(Math.random() * 2 ** 31))); play(); },
   continue: () => play(),
-  view: () => { endOrder(); listing = false; if (inGalaxy) openStar(starId); else setView(true); },
+  view: () => { endOrder(); listing = false; if (!inGalaxy) setView(true); else if (star().seen) openStar(starId); else hint(UNCHARTED); },
   fleets: () => { endOrder(); listing = !listing; $('panel').scrollTop = 0; draw(); },
   speed: (d) => { speed = Number(d.n); draw(); },
   star: (d) => chooseStar(Number(d.n)),
@@ -196,6 +196,7 @@ const actions = {
   land: (d) => attempt(G.settle(state, star(), star().bodies[d.n], ME, true)),
   upgrade: (d) => attempt(G.upgrade(state, star().bodies[d.n], ME)),
   raise: (d) => attempt(G.raise(state, star().bodies[selected], d.n, ME)),
+  stance: (d) => attempt(G.setStance(star(), d.n === '1')),
   policy: (d) => attempt(G.setPolicy(star().bodies[selected], d.n, ME)),
   resettle: (d) => attempt(G.resettle(state, star(), star().bodies[selected], star().bodies[d.n], ME)),
   tap: (d) => attempt(G.setTap(star(), Number(d.n), ME)),
@@ -215,6 +216,8 @@ $('panel').addEventListener('input', (e) => {
 });
 $('panel').addEventListener('change', () => draw());
 const star = () => state.stars[starId];
+const UNCHARTED = 'Send a fleet or a scout to chart it';
+const nameOf = (s) => (s.seen ? s.name : 'an uncharted star');
 
 function play() {
   playing = true;
@@ -273,8 +276,9 @@ function worldFacts(b) {
   const facts = [['Held by', chip(b.owner) + owner(b.owner)]];
   if (b.owner !== null) {
     facts.push(['Defence', `${num(b.def)} of ${G.maxDef(b)}`]);
+    if (G.unrest(state, b)) facts.push(['Unrest', `No output for ${days(G.unrest(state, b))}`]);
   }
-  for (const k of ['credits', 'ore', 'fuel']) if (y[k] > 0) facts.push([`${k[0].toUpperCase()}${k.slice(1)} a day`, rate(y[k])]);
+  if (!G.unrest(state, b)) for (const k of ['credits', 'ore', 'fuel']) if (y[k] > 0) facts.push([`${k[0].toUpperCase()}${k.slice(1)} a day`, rate(y[k])]);
   return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 
@@ -368,7 +372,7 @@ function yardColumn(b) {
   if (b.owner !== ME && b.owner !== null) {
     const foe = G.opposition(s, ME);
     return `<h2>Held by ${owner(b.owner)}</h2><dl class="facts"><dt>Enemy guns in this system</dt><dd>${num(foe.guns)}</dd><dt>Enemy defences</dt><dd>${num(foe.defence)}</dd></dl>
-      <p>Warships fight its fleet, siege ships break its defences. Send them here from the star view.</p>${orbit}${here ? '' : act('body', '', `Back to ${s.name}`, 'Send ships here from another system')}`;
+      <p>Warships fight its fleet, siege ships break its defences. Send them here from the star view.</p>${conquestBlock(s, 'h2')}${orbit}${here ? '' : act('body', '', `Back to ${s.name}`, 'Send ships here from another system')}`;
   }
   if (b.owner !== ME) return `<h2>Shipyard</h2><div class="card slot">${art('yard')}<div><b>Nobody builds here yet</b><small>Ships are built in a shipyard on one of your own habitable worlds.</small></div></div>${orbit}`;
   if (!b.buildings.includes('yard')) return `<h2>Shipyard</h2><div class="card slot">${art('yard')}<div><b>No shipyard here</b><small>${t.habitable ? 'Build one in a free building slot to make ships on this world.' : 'Shipyards need a habitable world.'}</small></div></div>${orbit}`;
@@ -396,12 +400,25 @@ function tapPanel(s) {
   return html + `<p class="${s.tap && s.stability < 40 ? 'alarm' : ''}">${no ?? (s.tap ? `Nova in ${G.daysToNova(s)} days at this rate.` : 'Pays credits, ore and fuel each day, and wears the star down.')}</p>`;
 }
 
+/** How the taking of this system stands, and what happens to worlds that fall. */
+function conquestBlock(s, tag) {
+  const c = G.conquest(state, s, ME);
+  if (!c) return '';
+  return `<${tag}>Conquest</${tag}><progress max="${c.total}" value="${c.held}" aria-label="Settled worlds you hold"></progress>
+    <p>You hold ${c.held} of ${c.total} settled worlds. ${c.days === null ? 'Enemy ships still fight' : `${c.target.name} falls in about ${days(c.days)}`}.</p>
+    <div class="row"><button type="button" data-act="stance" data-n="0" aria-pressed="${!s.plunder}">Occupy<small>Keeps people and buildings. No output for 20 days</small></button>
+    <button type="button" data-act="stance" data-n="1" aria-pressed="${s.plunder}">Plunder<small>Credits and ore at once. Buildings and half the people are lost</small></button></div>`;
+}
+
 function starPanel() {
   const s = star(), mine = s.ships[ME], n = G.count(mine);
+  if (!s.seen) return `<h2>Uncharted star</h2><p>${s.label}. Nothing else is known about it yet.</p>${act('view', '', 'Go to this system', '', UNCHARTED)}`;
   let html = `<h2>${s.name}</h2><p>${s.died === null ? `${s.label}, ${num(s.temp)} K` : 'Dead star'}</p><dl class="facts"><dt>Worlds held</dt><dd>${s.bodies.filter((b) => b.owner === ME).length} of ${s.bodies.length}</dd>`;
   state.empires.forEach((e, i) => { if (i !== ME && G.count(s.ships[i])) html += `<dt>${e.name}</dt><dd>${fleetText(s.ships[i])}</dd>`; });
   if (s.died === null) html += `<dt>Stability</dt><dd>${Math.ceil(s.stability)}%</dd>`;
   html += '</dl>';
+  if (s.find) html += `<p>Found here: ${G.FINDS[s.find.kind].name.toLowerCase()}, ${G.FINDS[s.find.kind].gain}.</p>`;
+  html += conquestBlock(s, 'h3');
   // Every world with its live picture; choosing one opens its menu.
   if (!inGalaxy) html += `<h3>Worlds</h3>${s.bodies.map((b, i) => {
     const status = b.owner !== ME ? (b.owner === null ? 'Free' : owner(b.owner))
@@ -432,9 +449,10 @@ function orderPanel() {
   if (same) return `<h2>${title}</h2><p>Choose a star on the map.</p>${act('cancel', '', 'Cancel', 'Esc')}`;
   const start = fleet ? G.fleetPos(state, fleet) : from, ships = fleet?.ships ?? order.ships;
   const foe = G.opposition(to, ME), free = to.bodies.filter((b) => b.owner === null).length, r = G.ruler(to);
-  let html = `<h2>${title}</h2><p>To ${to.name}</p><dl class="facts"><dt>Arrives in</dt><dd>${days(Math.max(1, G.jumpDays(start, to)))}</dd>`;
+  let html = `<h2>${title}</h2><p>To ${nameOf(to)}</p><dl class="facts"><dt>Arrives in</dt><dd>${days(Math.max(1, G.jumpDays(start, to, ships)))}</dd>`;
   let problem = null;
   if (ships) { const fuel = G.jumpFuel(start, to, ships); html += `<dt>Fuel</dt><dd>${fuel}</dd>`; problem = G.shortfall(state, ME, { fuel }); }
+  if (!to.seen) return `${html}</dl><p>Nothing is known about this star. The first fleet to arrive charts it.</p>${act('confirm', '', order.mode === 'rally' ? 'Set rally point' : 'Go', order.mode === 'rally' ? 'Each jump costs fuel' : 'Give the order', problem)}${act('cancel', '', 'Cancel', 'Esc')}`;
   html += `<dt>Held by</dt><dd>${r === null ? (to.bodies.some((b) => b.owner !== null) ? 'Contested' : 'Nobody') : owner(r)}</dd><dt>Free worlds</dt><dd>${free}</dd>`;
   if (foe.guns) html += `<dt>Enemy ships</dt><dd>${num(foe.guns)} guns</dd>`;
   if (foe.defence) html += `<dt>Enemy defences</dt><dd>${num(foe.defence)}</dd>`;
@@ -448,9 +466,9 @@ function fleetsPanel() {
   const moving = state.fleets.filter((f) => f.owner === ME).sort((a, b) => a.arrives - b.arrives), based = state.stars.filter((s) => G.count(s.ships[ME]));
   let html = '<h2>Fleets</h2>';
   if (!moving.length && !based.length) html += '<p>No ships yet. Build them on a world with a shipyard.</p>';
-  if (moving.length) html += '<h3>Under way</h3>' + moving.map((f) => `<div class="fleet">${art(['colony', 'siege', 'war'].find((k) => f.ships[k]))}<p>${fleetText(f.ships)} to ${state.stars[f.to].name}, ${days(f.arrives - state.day)}</p><div class="row">
+  if (moving.length) html += '<h3>Under way</h3>' + moving.map((f) => `<div class="fleet">${art(['colony', 'siege', 'war', 'scout'].find((k) => f.ships[k]))}<p>${fleetText(f.ships)} to ${nameOf(state.stars[f.to])}, ${days(f.arrives - state.day)}</p><div class="row">
     <button type="button" data-act="redirect" data-n="${f.id}">Redirect</button>${f.to === f.from ? '' : `<button type="button" data-act="back" data-n="${f.id}">Turn back<small>${G.jumpFuel(G.fleetPos(state, f), state.stars[f.from], f.ships)} fuel</small></button>`}</div></div>`).join('');
-  if (based.length) html += '<h3>In orbit</h3>' + based.map((s) => opt('goto', s.id, art(['colony', 'siege', 'war'].find((k) => s.ships[ME][k])), s.name, fleetText(s.ships[ME]), s.flare ? 'Eruption coming' : 'In orbit')).join('');
+  if (based.length) html += '<h3>In orbit</h3>' + based.map((s) => opt('goto', s.id, art(['colony', 'siege', 'war', 'scout'].find((k) => s.ships[ME][k])), s.name, fleetText(s.ships[ME]), s.flare ? 'Eruption coming' : 'In orbit')).join('');
   return html;
 }
 
@@ -527,6 +545,7 @@ function drawLabels() {
   if (inGalaxy) {
     for (const s of state.stars) {
       const r = G.ruler(s), ships = G.count(s.ships[ME]) ? ` · ${G.count(s.ships[ME])}` : '';
+      if (!s.seen) { label(s.id, galaxy.positions[s.id], 'Uncharted', null, s.id === starId, 'star', s.id); continue; }
       label(s.id, galaxy.positions[s.id], s.name + ships + (s.died === null && s.stability < 70 ? ` · ${Math.ceil(s.stability)}% stable` : '') + (s.flare && r === ME ? ', erupting' : ''), r === null ? null : state.empires[r].color, s.id === starId, 'star', s.id);
     }
     for (const [key, el] of labels) if (typeof key === 'object' && !state.fleets.includes(key)) { el.remove(); labels.delete(key); }

@@ -204,7 +204,7 @@ export class SystemView {
       const col = list.flatMap((d) => new THREE.Color(d.type ? empires[d.e].color : '#ffd9a0').toArray());
       geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(list.length * 3), 3));
       geo.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
-      geo.setAttribute('aMag', new THREE.Float32BufferAttribute(list.map((d) => ({ war: 1.3, siege: 1.9, colony: 2.5 })[d.type] ?? 1), 1));
+      geo.setAttribute('aMag', new THREE.Float32BufferAttribute(list.map((d) => ({ war: 1.3, siege: 1.9, colony: 2.5, scout: 0.9 })[d.type] ?? 1), 1));
     }
     this.shipDots.visible = list.length > 0;
     list.forEach(({ e, k, port }, i) => {

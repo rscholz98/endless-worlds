@@ -24,6 +24,18 @@ export const SHIPS = {
   war: { name: 'Warship', does: 'Fights, and shields the rest of the fleet', cost: { credits: 12, ore: 15, fuel: 5 }, days: 1, guns: 1, siege: 0.15 },
   siege: { name: 'Siege ship', does: 'Breaks a world\'s defences fast', cost: { credits: 20, ore: 40, fuel: 10 }, days: 3, guns: 0.25, siege: 0.7 },
   colony: { name: 'Colony ship', does: 'Founds the first world in a new system', cost: { credits: 40, ore: 60, fuel: 10 }, days: 8, guns: 0, siege: 0 },
+  scout: { name: 'Scout', does: 'Charts unknown stars. Alone, it flies twice as fast', cost: { credits: 8, ore: 5, fuel: 2 }, days: 1, guns: 0, siege: 0 },
+};
+const SCOUT_SPEED = 2;
+const SCAN_RANGE = 25; // map units around a held system that are charted without a visit
+const UNREST_DAYS = 20; // an occupied world pays nothing this long
+// What the first fleet to reach a star may find there.
+export const FINDS = {
+  ruins: { name: 'Ancient ruins', gain: '+80 credits' },
+  ore: { name: 'Ore field', gain: '+80 ore' },
+  fuel: { name: 'Fuel cloud', gain: '+40 fuel' },
+  derelicts: { name: 'Derelict warships', gain: '+2 warships' },
+  rich: { name: 'Rich world', gain: 'one more building slot on its largest free world' },
 };
 // people: only on worlds that can hold them.
 export const BUILDINGS = {
@@ -44,8 +56,8 @@ const RESETTLE_FUEL = 5;
 // Settlements from the largest down: people each holds in millions, and the development level that allows it.
 const SETTLEMENTS = [['Hive city', 6, 3], ['Metropolis', 2.5, 2], ['City', 1, 1], ['Small city', 0.25, 1]];
 
-export const noShips = () => ({ war: 0, siege: 0, colony: 0 });
-export const count = (ships) => ships.war + ships.siege + ships.colony;
+export const noShips = () => Object.fromEntries(Object.keys(SHIPS).map((k) => [k, 0]));
+export const count = (ships) => Object.keys(SHIPS).reduce((n, k) => n + (ships[k] ?? 0), 0);
 const sum = (ships, stat) => Object.keys(SHIPS).reduce((n, k) => n + ships[k] * SHIPS[k][stat], 0);
 export const armed = (ships) => ships.war + ships.siege > 0;
 /** Remove n ships, the fighting ones first: they shield the rest. */
@@ -64,12 +76,14 @@ export function newGame(seed) {
   s.stars = stars;
   s.homes = homes;
   migrate(s);
+  for (const star of stars) star.seen = false;
   homes.forEach((id, e) => {
     const world = stars[id].bodies.find((b) => b.type === 'terran');
     claim(world, e);
     Object.assign(world, { pop: 6, level: 2, buildings: ['yard'] });
     Object.assign(stars[id].ships[e], { war: 3, colony: 1 });
   });
+  chart(s);
   return s;
 }
 
@@ -80,8 +94,9 @@ export function migrate(s) {
   s.empires.forEach((emp, e) => { emp.species ??= e === PLAYER ? HUMANS : makeSpecies(s.seed * 31 + e); });
   for (const star of s.stars) {
     // tapper: who set the tap. flare: coming eruption { at, angle }. died: day of the nova. rally: where new ships go.
-    for (const [k, v] of Object.entries({ stability: 100, tap: 0, tapper: null, flare: null, died: null, rally: null })) star[k] ??= v;
-    star.ships = star.ships.map((n) => (typeof n === 'number' ? { ...noShips(), war: n } : n));
+    // seen: charted by the player (saves from before fog stay fully charted). find: what was discovered here. plunder: the player's stance toward worlds taken here.
+    for (const [k, v] of Object.entries({ stability: 100, tap: 0, tapper: null, flare: null, died: null, rally: null, seen: true, find: null, plunder: false })) star[k] ??= v;
+    star.ships = star.ships.map((n) => (typeof n === 'number' ? { ...noShips(), war: n } : { ...noShips(), ...n }));
     for (const b of star.bodies) {
       // Ships used to be built by any world with 2 million people.
       b.buildings ??= b.owner !== null && b.pop >= 2 ? ['yard'] : [];
@@ -92,7 +107,7 @@ export function migrate(s) {
     }
   }
   for (const f of s.fleets) {
-    if (typeof f.ships === 'number') f.ships = { ...noShips(), war: f.ships };
+    f.ships = typeof f.ships === 'number' ? { ...noShips(), war: f.ships } : { ...noShips(), ...f.ships };
     f.id ??= s.nextFleet++;
     f.start ??= place(s.stars[f.from]);
   }
@@ -106,7 +121,8 @@ export const settleCost = (b) => (TYPES[b.type].habitable ? { credits: 40, ore: 
 export const upgradeCost = (b) => ({ credits: 30 * b.level, ore: 40 * b.level });
 export const shipCost = (type, n = 1) => Object.fromEntries(Object.entries(SHIPS[type].cost).map(([k, v]) => [k, v * n]));
 export const jumpFuel = (from, to, ships) => Math.ceil((count(ships) * dist(from, to)) / 25);
-export const jumpDays = (from, to) => Math.ceil(dist(from, to) / FLEET_SPEED);
+/** Days between two places. A fleet of scouts alone flies faster. */
+export const jumpDays = (from, to, ships) => Math.ceil(dist(from, to) / (FLEET_SPEED * (ships?.scout && ships.scout === count(ships) ? SCOUT_SPEED : 1)));
 
 /** The species multipliers of an empire. */
 export const mods = (s, e) => modsOf(s.empires[e].species);
@@ -140,7 +156,7 @@ export function settlements(b) {
 export function income(s, e) {
   const total = { credits: 0, ore: 0, fuel: 0 };
   for (const star of s.stars) {
-    for (const b of star.bodies) if (b.owner === e) {
+    for (const b of star.bodies) if (b.owner === e && !unrest(s, b)) {
       const y = yieldOf(b, mods(s, e));
       for (const k in total) total[k] += y[k];
     }
@@ -150,6 +166,44 @@ export function income(s, e) {
     }
   }
   return total;
+}
+
+/** Days an occupied world still pays nothing. */
+export const unrest = (s, b) => Math.max(0, (b.unrest ?? 0) - s.day);
+
+/** Chart what the player can see: stars with their worlds or ships, and those close to a system they hold. */
+// shortcut: rivals ignore fog and get no finds; give them both if they feel unfair
+function chart(s) {
+  const held = s.stars.filter((st) => holds(st, PLAYER));
+  for (const st of s.stars) if (!st.seen && (count(st.ships[PLAYER]) || held.some((h) => dist(h, st) <= SCAN_RANGE))) st.seen = true;
+}
+/** The first player fleet to reach a star finds something there. Home stars and dead stars hold nothing. */
+function discover(s, star) {
+  if (star.find || star.died !== null || s.homes.includes(star.id)) return;
+  let kind = Object.keys(FINDS)[Math.floor(roll(s) * Object.keys(FINDS).length)];
+  const me = s.empires[PLAYER], world = star.bodies.filter((b) => b.owner === null).sort((a, b) => b.radius - a.radius)[0];
+  if (kind === 'rich' && !world) kind = 'ruins';
+  if (kind === 'ruins') me.credits += 80;
+  if (kind === 'ore') me.ore += 80;
+  if (kind === 'fuel') me.fuel += 40;
+  if (kind === 'derelicts') star.ships[PLAYER].war += 2;
+  if (kind === 'rich') world.slots++;
+  star.find = { kind, day: s.day };
+  note(s, star, `${FINDS[kind].name} found at ${star.name}: ${FINDS[kind].gain}`);
+}
+
+/** How the taking of a system stands for an empire with warships there: null when there is nothing to take. days is null while enemy ships still fight. */
+export function conquest(s, star, e) {
+  const foes = enemyWorlds(star, e);
+  if (!foes.length || !armed(star.ships[e])) return null;
+  const target = foes.sort((a, b) => a.def - b.def)[0], held = star.bodies.filter((b) => b.owner === e).length;
+  const blocked = s.empires.some((_, o) => o !== e && armed(star.ships[o]));
+  const siege = sum(star.ships[e], 'siege') / mods(s, target.owner).defence;
+  return { held, total: held + foes.length, target, days: blocked || !siege ? null : Math.max(1, Math.ceil(target.def / siege)) };
+}
+export function setStance(star, plunder) {
+  star.plunder = Boolean(plunder);
+  return null;
 }
 
 export const holds = (star, e) => star.bodies.some((b) => b.owner === e);
@@ -363,12 +417,13 @@ function construct(s, star) {
 
 // ---- fleets --------------------------------------------------------------------
 export function sendFleet(s, from, to, ships, e) {
+  ships = { ...noShips(), ...ships };
   if (from === to) return 'Already there';
   if (!count(ships) || Object.keys(SHIPS).some((k) => ships[k] < 0 || ships[k] > from.ships[e][k])) return 'No ships to send';
   const no = pay(s, e, { fuel: jumpFuel(from, to, ships) });
   if (no) return no;
   for (const k in SHIPS) from.ships[e][k] -= ships[k];
-  s.fleets.push({ id: s.nextFleet++, owner: e, ships: { ...ships }, from: from.id, to: to.id, start: place(from), departed: s.day, arrives: s.day + jumpDays(from, to) });
+  s.fleets.push({ id: s.nextFleet++, owner: e, ships: { ...ships }, from: from.id, to: to.id, start: place(from), departed: s.day, arrives: s.day + jumpDays(from, to, ships) });
   return null;
 }
 
@@ -384,7 +439,7 @@ export function redirect(s, f, to, e) {
   if (f.to === to.id) return 'Already heading there';
   const start = fleetPos(s, f), no = pay(s, e, { fuel: jumpFuel(start, to, f.ships) });
   if (no) return no;
-  Object.assign(f, { start, to: to.id, departed: s.day, arrives: s.day + Math.max(1, jumpDays(start, to)) });
+  Object.assign(f, { start, to: to.id, departed: s.day, arrives: s.day + Math.max(1, jumpDays(start, to, f.ships)) });
   return null;
 }
 
@@ -419,9 +474,19 @@ function fight(s, star) {
   if (!target) return;
   target.def -= sum(star.ships[e], 'siege') / mods(s, target.owner).defence;
   if (target.def > 0) return;
-  const loser = target.owner;
+  const loser = target.owner, loot = Math.round(20 * target.level + 10 * target.buildings.length + 5 * target.pop);
   claim(target, e);
+  if (e === PLAYER && star.plunder) {
+    // Plunder: a lump now, and a stripped world.
+    Object.assign(target, { pop: target.pop * 0.5, buildings: [] });
+    s.empires[e].credits += loot;
+    s.empires[e].ore += loot;
+    note(s, star, `${target.name} plundered: +${loot} credits and ore`);
+    return;
+  }
+  // Occupy: the world is kept whole, and pays nothing while it settles.
   target.pop *= 0.6;
+  target.unrest = s.day + UNREST_DAYS;
   if (e === PLAYER || loser === PLAYER) note(s, star, `${target.name} taken by ${s.empires[e].name}`);
 }
 
@@ -504,7 +569,7 @@ export function tick(s) {
   s.fleets = s.fleets.filter((f) => {
     if (f.arrives > s.day) return true;
     for (const k in SHIPS) s.stars[f.to].ships[f.owner][k] += f.ships[k];
-    if (f.owner === PLAYER) { if (!f.quiet) note(s, s.stars[f.to], `Fleet of ${count(f.ships)} reached ${s.stars[f.to].name}`); }
+    if (f.owner === PLAYER) { if (!f.quiet) note(s, s.stars[f.to], `Fleet of ${count(f.ships)} reached ${s.stars[f.to].name}`); discover(s, s.stars[f.to]); }
     else if (holds(s.stars[f.to], PLAYER)) note(s, s.stars[f.to], `${s.empires[f.owner].name} fleet of ${count(f.ships)} at ${s.stars[f.to].name}`);
     return false;
   });
@@ -515,6 +580,7 @@ export function tick(s) {
   }
   for (let e = 1; e < s.empires.length; e++) if ((s.day + e * 4) % 10 === 0) rivalTurn(s, e);
 
+  chart(s);
   const alive = s.empires.map((_, e) => s.stars.some((st) => holds(st, e)));
   if (!alive[PLAYER]) s.over = 'lost';
   else if (ruled(s, PLAYER) >= s.stars.length * WIN_SHARE || !alive.some((a, e) => a && e !== PLAYER)) s.over = 'won';

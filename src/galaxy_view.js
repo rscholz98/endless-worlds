@@ -24,6 +24,7 @@ export class GalaxyView {
       // Drained stars redden; a nova outshines the map for some days and leaves almost nothing.
       const c = blackbody(s.temp * (1 - 0.6 * (1 - s.stability / 100)));
       if (s.died !== null) c.setRGB(0.12, 0.13, 0.16).addScalar(4 * Math.exp((s.died - day) * 0.25));
+      if (!s.seen) c.multiplyScalar(0.25); // uncharted
       for (const [p, k] of this.glow) p.geometry.attributes.aCol.setXYZ(i, c.r * k, c.g * k, c.b * k);
     });
     for (const [p] of this.glow) p.geometry.attributes.aCol.needsUpdate = true;

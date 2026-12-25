@@ -13,7 +13,6 @@ export function span(n) {
   if (n < YEAR) return `${n * (12 / YEAR)} months`;
   return n === YEAR ? '1 year' : `${Math.round((n / YEAR) * 10) / 10} years`;
 }
-export const WIN_SHARE = 0.6;
 const FLEET_SPEED = 2; // map units per day
 const TRUCE_DAYS = 240; // rivals leave the player alone this long
 export const TAPS = [ // yield and wear, as multiples of the star's own
@@ -45,8 +44,11 @@ export const FINDS = {
   derelicts: { name: 'Derelict warships', gain: '+2 warships' },
   rich: { name: 'Rich world', gain: 'one more building slot on its largest free world' },
 };
-export const CATEGORIES = { defence: 'Defence', production: 'Production', food: 'Food', ideology: 'Ideology', research: 'Research' };
+export const CATEGORIES = { production: 'Production', food: 'Food', fun: 'Entertainment', military: 'Military', defence: 'Defence', ideology: 'Ideology', research: 'Research' };
 export const BUILDING_MAX = 3; // levels of a building
+// How many billion people a building entertains or protects per level, and how many get by without any.
+const CARE = { gardens: 5, arena: 8, barracks: 5, academy: 4 };
+const BASIC_CARE = 6;
 // people: only on worlds that can hold them. does: what it does at a level. Level 1 costs `cost`, level n costs n times that.
 export const BUILDINGS = {
   yard: { cat: 'production', name: 'Shipyard', does: (n) => (n > 1 ? `Builds ships ${n} times as fast` : 'Builds ships'), cost: { credits: 60, ore: 80 }, days: 12, people: true },
@@ -54,33 +56,34 @@ export const BUILDINGS = {
   trade: { cat: 'production', name: 'Trade port', does: (n) => `+${60 * n}% credits`, cost: { credits: 40, ore: 50 }, days: 10, people: true, tech: 1 },
   drill: { cat: 'production', name: 'Deep drill', does: (n) => `+${YEAR * n} resources, +${(YEAR / 2) * n} energy a year`, cost: { credits: 40, ore: 40 }, days: 10, people: true },
   factory: { cat: 'production', name: 'Production facility', does: (n) => `Building and developing here ${25 * n}% faster`, cost: { credits: 50, ore: 60 }, days: 10, people: true },
+  reactor: { cat: 'production', name: 'Fusion reactor', does: (n) => `+${1.5 * YEAR * n} energy a year`, cost: { credits: 40, ore: 50 }, days: 8 },
+  refinery: { cat: 'production', name: 'Refinery', does: (n) => `+${0.5 * YEAR * n} rare resources a year`, cost: { credits: 50, ore: 50 }, days: 10, tech: 1 },
   farm: { cat: 'food', name: 'Farm', does: (n) => `+${100 * n}% food`, cost: { credits: 25, ore: 30 }, days: 6, people: true },
+  hydro: { cat: 'food', name: 'Hydroponics', does: (n) => `+${2 * YEAR * n} food a year`, cost: { credits: 40, ore: 30 }, days: 6, people: true },
+  gardens: { cat: 'fun', name: 'Gardens', does: (n) => `Entertains ${CARE.gardens * n} billion people`, cost: { credits: 30, ore: 20 }, days: 6, people: true },
+  arena: { cat: 'fun', name: 'Arena', does: (n) => `Entertains ${CARE.arena * n} billion people`, cost: { credits: 60, ore: 50 }, days: 10, people: true, tech: 1 },
+  barracks: { cat: 'military', name: 'Barracks', does: (n) => `Protects ${CARE.barracks * n} billion people`, cost: { credits: 30, ore: 40 }, days: 6, people: true },
+  academy: { cat: 'military', name: 'War academy', does: (n) => `Protects ${CARE.academy * n} billion people. Crews from here shoot ${10 * n}% better`, cost: { credits: 60, ore: 60 }, days: 10, people: true, tech: 1 },
   lab: { cat: 'research', name: 'Laboratory', does: (n) => `+${(0.6 * YEAR * n).toFixed(1)} technology a year`, cost: { credits: 50, ore: 40 }, days: 10, people: true },
+  institute: { cat: 'research', name: 'Institute', does: (n) => `+${25 * n}% technology on this world`, cost: { credits: 60, ore: 50 }, days: 10, people: true, tech: 1 },
   temple: { cat: 'ideology', name: 'Monument', does: (n) => `+${(0.3 * YEAR * n).toFixed(1)} influence a year, +${5 * n}% stability`, cost: { credits: 40, ore: 30 }, days: 8, people: true },
+  assembly: { cat: 'ideology', name: 'Assembly', does: (n) => `+${10 * n}% stability`, cost: { credits: 50, ore: 40, influence: 10 }, days: 10, people: true, tech: 1 },
   grid: { cat: 'defence', name: 'Defence grid', does: (n) => `+${12 * n} defence`, cost: { credits: 40, ore: 60 }, days: 8, tech: 1 },
   shield: { cat: 'defence', name: 'Star shield', does: (n) => `Eruptions spare this world and ships sheltering here${n > 1 ? `, +${6 * (n - 1)} defence` : ''}`, cost: { credits: 50, ore: 70, rare: 10 }, days: 10, tech: 2 },
 };
 // What every empire's home world starts with, and the free slots it has besides.
 const START = { pop: 5, level: 2, buildings: ['yard', 'drill', 'factory', 'farm'] };
-const START_SLOTS = 3;
+const START_SLOTS = 5;
 // What is stocked, and what the player calls it. ore and fuel keep their old keys so saves still load.
 export const NAMES = { credits: 'credits', ore: 'resources', fuel: 'energy', food: 'food', influence: 'influence', rare: 'rare resources', tech: 'technology' };
 const TECH_STEPS = [40, 120, 260, 480]; // technology needed for level 1, 2, 3, 4
-const EATS = 0.25; // food a billion people eat in a day
-const ADDRESS = { influence: 15 }; // what a speech to a restless world costs
+const EATS = 0.45; // food a billion people eat in a day
 /** Technology level of an empire: it only rises, and unlocks buildings and ships. */
 export const techLevel = (s, e) => TECH_STEPS.filter((n) => s.empires[e].tech >= n).length;
 /** Technology still missing for the next level, or null at the top. */
 export const techNext = (s, e) => TECH_STEPS[techLevel(s, e)] ?? null;
 const needsTech = (s, e, it, extra = 0) => ((it.tech ?? 0) + extra > techLevel(s, e) ? `Needs technology level ${(it.tech ?? 0) + extra}` : null);
 export const DEVELOP_DAYS = 10;
-// What a world's people are told to do. grow and pay scale growth and output.
-export const POLICIES = {
-  balanced: { name: 'Balanced', does: 'Normal growth and output', grow: 1, pay: 1 },
-  growth: { name: 'Families first', does: 'Growth doubled, output down 30%', grow: 2, pay: 0.7 },
-  work: { name: 'All hands', does: 'Output up 30%, no growth', grow: 0, pay: 1.3 },
-};
-const RESETTLE_FUEL = 5;
 // Settlements from the largest down: people each holds in billions, and the development level that allows it.
 const SETTLEMENTS = [['Hive city', 0.5, 3], ['Metropolis', 0.1, 2], ['City', 0.02, 1], ['Small city', 0.005, 1]];
 
@@ -136,7 +139,6 @@ export function migrate(s) {
       b.queue ??= []; // ships under construction: { type, left }
       b.work ??= null; // { what: building or 'level', at }
       b.slots ??= (TYPES[b.type].habitable ? 4 : 2) + (b.seed % 3); // building slots: fixed for each world
-      b.policy ??= 'balanced';
       b.lv ??= {}; // level of each building here; a missing entry is level 1
       b.stab ??= 75; // stability of a settled world, 0 to 100
       b.folk ??= b.pop ? { [b.owner]: 1 } : {}; // who lives here: { index in s.species: share }, shares add up to 1
@@ -169,7 +171,7 @@ export const workDays = (s, b, days) => Math.ceil(days / (mods(s, b).build * (1 
 /** Gunnery of an empire: every world crews the ships by its number of people. */
 function gunnery(s, e) {
   const worlds = s.stars.flatMap((st) => st.bodies).filter((b) => b.owner === e && b.pop), all = worlds.reduce((n, b) => n + b.pop, 0);
-  return all ? worlds.reduce((n, b) => n + mods(s, b).guns * b.pop, 0) / all : 1;
+  return all ? worlds.reduce((n, b) => n + mods(s, b).guns * (1 + 0.1 * levelOf(b, 'academy')) * b.pop, 0) / all : 1;
 }
 /** Add n billion people of a given mix to a world. */
 export function addPeople(b, n, folk) {
@@ -182,20 +184,26 @@ export function addPeople(b, n, folk) {
 /** What a world pays each day. m: the multipliers of its people. */
 export function yieldOf(b, m = modsOf()) {
   // A restless world works badly: full output from 75% stability up, 40% at none.
-  const t = TYPES[b.type], pay = POLICIES[b.policy].pay * Math.min(1, 0.4 + 0.008 * b.stab), dig = b.level * (1 + 0.75 * levelOf(b, 'mine')) * pay;
+  const t = TYPES[b.type], pay = Math.min(1, 0.4 + 0.008 * b.stab), dig = b.level * (1 + 0.75 * levelOf(b, 'mine')) * pay;
   return {
-    credits: b.pop * 0.2 * (0.75 + b.level * 0.25) * (1 + 0.6 * levelOf(b, 'trade')) * pay * m.credits, ore: (t.ore * dig + levelOf(b, 'drill') * pay) * m.ore, fuel: (t.fuel * dig + 0.5 * levelOf(b, 'drill') * pay) * m.fuel,
-    food: (t.food ?? 0) * b.level * (1 + levelOf(b, 'farm')) * pay * m.food, rare: (t.rare ?? 0) * dig,
-    influence: (b.pop * 0.05 + 0.3 * levelOf(b, 'temple')) * m.influence, tech: (b.pop * 0.1 * pay + 0.6 * levelOf(b, 'lab')) * m.tech,
+    credits: b.pop * 0.2 * (0.75 + b.level * 0.25) * (1 + 0.6 * levelOf(b, 'trade')) * pay * m.credits, ore: (t.ore * dig + levelOf(b, 'drill') * pay) * m.ore, fuel: (t.fuel * dig + (0.5 * levelOf(b, 'drill') + 1.5 * levelOf(b, 'reactor')) * pay) * m.fuel,
+    food: ((t.food ?? 0) * b.level * (1 + levelOf(b, 'farm')) + 2 * levelOf(b, 'hydro')) * pay * m.food, rare: (t.rare ?? 0) * dig + 0.5 * levelOf(b, 'refinery') * pay,
+    influence: (b.pop * 0.05 + 0.3 * levelOf(b, 'temple')) * m.influence, tech: (b.pop * 0.1 * pay + 0.6 * levelOf(b, 'lab')) * (1 + 0.25 * levelOf(b, 'institute')) * m.tech,
   };
 }
-/** Where a settled world's stability is heading: hunger, hard work and occupation pull it down. */
-export const stabilityGoal = (s, b) => 75 + 5 * levelOf(b, 'temple') - (popCap(b) && s.empires[b.owner].food <= 0 ? 30 : 0) - (b.policy === 'work' ? 15 : b.policy === 'growth' ? -5 : 0) - (unrest(s, b) ? 35 : 0);
+/** Food the people of a world eat in a day. */
+export const eatenOn = (s, b) => (b.pop ? b.pop * EATS * mods(s, b).eats : 0);
+/** How many billion people a world can entertain and protect. */
+export const careOf = (b) => ({ fun: BASIC_CARE + CARE.gardens * levelOf(b, 'gardens') + CARE.arena * levelOf(b, 'arena'), military: BASIC_CARE + CARE.barracks * levelOf(b, 'barracks') + CARE.academy * levelOf(b, 'academy') });
+/** Share of the people, 0 to 1, left without one kind of care. */
+const missing = (b, kind) => (b.pop ? Math.max(0, 1 - careOf(b)[kind] / b.pop) : 0);
+/** Where a settled world's stability is heading: hunger, boredom, fear and occupation pull it down. */
+export const stabilityGoal = (s, b) => Math.max(0, Math.min(100, 75 + 5 * levelOf(b, 'temple') + 10 * levelOf(b, 'assembly') - 30 * missing(b, 'fun') - 30 * missing(b, 'military') - (popCap(b) && s.empires[b.owner].food <= 0 ? 30 : 0) - (unrest(s, b) ? 35 : 0)));
 
 /** Most people a world can hold, in billions; 0 where nobody can live. */
 export const popCap = (b) => (TYPES[b.type].cap ?? 0) * (0.7 + 0.3 * b.level);
 /** People gained in a day, in billions. */
-export const growthOf = (s, b) => (b.owner === null || !popCap(b) || s.empires[b.owner].food <= 0 ? 0 : b.pop * 0.02 * POLICIES[b.policy].grow * mods(s, b).growth * (1 - b.pop / popCap(b)));
+export const growthOf = (s, b) => (b.owner === null || !popCap(b) || s.empires[b.owner].food <= 0 ? 0 : b.pop * 0.02 * mods(s, b).growth * (1 - b.pop / popCap(b)));
 
 /** The towns a world's people live in, largest first: [{ name, n }]. A reading of population and development, not a thing to build. */
 export function settlements(b) {
@@ -217,13 +225,12 @@ export function income(s, e) {
       const y = yieldOf(b, mods(s, b));
       for (const k in total) total[k] += y[k];
     }
-    for (const b of star.bodies) if (b.owner === e) total.food -= b.pop * EATS * (b.pop ? mods(s, b).eats : 1); // people eat, restless or not
+    for (const b of star.bodies) if (b.owner === e) total.food -= eatenOn(s, b); // people eat, restless or not
     if (star.tapper === e && ruler(star) === e) {
       const y = tapYield(star);
       for (const k in y) total[k] += y[k];
     }
   }
-  if (s.empires[e].crisis?.until > s.day) total.food -= s.empires[e].crisis.food;
   return total;
 }
 
@@ -444,37 +451,6 @@ export function buildShips(s, b, e, type = 'war', n = 1) {
   return null;
 }
 
-// ---- people ------------------------------------------------------------------
-export function setPolicy(b, id, e) {
-  if (b.owner !== e) return 'Not your world';
-  if (!TYPES[b.type].habitable) return 'Nobody lives here';
-  b.policy = id;
-  return null;
-}
-export function canResettle(star, from, to, e) {
-  if (from.owner !== e || to.owner !== e || from === to || !star.bodies.includes(to)) return 'Both worlds must be yours, in one system';
-  if (!TYPES[to.type].habitable) return 'Nobody can live there';
-  if (from.pop < 2) return 'Needs 2 billion people here';
-  if (to.pop + 1 > popCap(to)) return 'No room there';
-  return null;
-}
-/** Move a billion people to another of your worlds in the same system. */
-export function resettle(s, star, from, to, e) {
-  const no = canResettle(star, from, to, e) ?? pay(s, e, { fuel: RESETTLE_FUEL });
-  if (no) return no;
-  from.pop--;
-  addPeople(to, 1, from.folk);
-  return null;
-}
-export const resettleCost = { fuel: RESETTLE_FUEL };
-export const addressCost = ADDRESS;
-/** Spend influence to steady a restless world at once. */
-export function address(s, b, e) {
-  const no = (b.owner !== e && 'Not your world') || (b.stab >= 100 && 'Already calm') || pay(s, e, ADDRESS);
-  if (!no) b.stab = Math.min(100, b.stab + 20);
-  return no || null;
-}
-
 function construct(s, star) {
   for (const b of star.bodies) {
     if (b.work && b.work.at <= s.day) {
@@ -595,7 +571,7 @@ function rivalTurn(s, e) {
   const idle = random(mine.filter((b) => !b.work && (b.level < MAX_LEVEL || b.buildings.length < b.slots || b.buildings.some((id) => levelOf(b, id) < BUILDING_MAX))));
   if (idle) {
     const star = s.stars.find((st) => st.bodies.includes(idle));
-    const wish = [me.food < 30 && 'farm', idle.pop > 3 && 'yard', idle.pop > 3 && 'lab', star.stability < UNSTABLE && 'shield', TYPES[idle.type].habitable ? 'trade' : 'mine', 'farm', 'drill', 'temple', 'grid'].find((id) => id && !has(idle, id) && !canRaise(s, idle, id));
+    const wish = [me.food < 30 && 'farm', me.food < 30 && 'hydro', idle.pop > careOf(idle).fun && 'gardens', idle.pop > careOf(idle).military && 'barracks', idle.pop > 3 && 'yard', idle.pop > 3 && 'lab', star.stability < UNSTABLE && 'shield', TYPES[idle.type].habitable ? 'trade' : 'mine', 'farm', 'drill', 'temple', 'grid'].find((id) => id && !has(idle, id) && !canRaise(s, idle, id));
     const better = idle.buildings.find((id) => !canRaise(s, idle, id));
     if (wish) raise(s, idle, wish, e);
     else if (me.ore > 150) { if (better && (idle.level >= MAX_LEVEL || roll(s) < 0.5)) raise(s, idle, better, e); else upgrade(s, idle, e); }
@@ -668,6 +644,5 @@ export function tick(s) {
   chart(s);
   const alive = s.empires.map((_, e) => s.stars.some((st) => holds(st, e)));
   if (!alive[PLAYER]) s.over = 'lost';
-  else if (ruled(s, PLAYER) >= s.stars.length * WIN_SHARE || !alive.some((a, e) => a && e !== PLAYER)) s.over = 'won';
-  else if (s.empires.some((_, e) => e !== PLAYER && ruled(s, e) >= s.stars.length * WIN_SHARE)) s.over = 'lost';
+  else if (!alive.some((a, e) => a && e !== PLAYER)) s.over = 'won';
 }

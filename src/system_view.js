@@ -297,7 +297,7 @@ export class SystemView {
       const line = w.orbit.material, mine = i === selected;
       line.color.set(w.b.owner === null ? '#8d93a0' : empires[w.b.owner].color);
       const near = w.b.parent === null ? 1 : THREE.MathUtils.smoothstep(w.b.radius * 260, 0, camera.position.distanceTo(p));
-      line.opacity = (mine ? 0.3 : 0.09) * near * THREE.MathUtils.smoothstep(camera.position.distanceTo(p), w.b.radius * 5, w.b.radius * 25);
+      line.opacity = selected !== null ? 0 : 0.09 * near * THREE.MathUtils.smoothstep(camera.position.distanceTo(p), w.b.radius * 5, w.b.radius * 25);
     });
     for (const w of this.worlds) w.kin.forEach((k, i) => {
       const p = this.positions[k];

@@ -12,6 +12,7 @@ import { GalaxyView } from './galaxy_view.js';
 import { Sky } from './sky.js';
 import { nextScale } from './pace.js';
 import { EVENTS, accept, seat } from './events.js';
+import { GOALS, incoming } from './goals.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'worlds.save.1';
@@ -651,6 +652,14 @@ function fill(el, html) {
   if (f) el.querySelector(`[data-act="${f.act}"][data-n="${f.n}"]`)?.focus({ preventScroll: true });
 }
 
+/** The line under the top bar: what to do next, and who is on the way to do harm. */
+function goalLine() {
+  if (state.over) return '';
+  const g = GOALS[state.goal], [f, ...more] = incoming(state), done = Math.max(0, g.have(state));
+  return `<p><b>Goal: ${g.title}</b>${g.want > 1 ? `<span>${done}${g.unit ?? ''} of ${g.want}${g.unit ?? ''}</span>` : ''}<small>${g.how}</small>${Object.entries(g.pays).map(([k, v]) => `<span class="gain yes">${stock(k)}+${v}<span class="sr"> ${G.NAMES[k]}</span></span>`).join('')}</p>`
+    + (f ? `<button class="attack" type="button" data-act="goto" data-n="${f.to}">${f.n} enemy ship${f.n === 1 ? '' : 's'} at ${state.stars[f.to].name} in ${span(f.arrives - state.day)}${more.length ? `, ${more.length} more fleet${more.length === 1 ? '' : 's'}` : ''}</button>` : '');
+}
+
 function draw() {
   if (!playing) return;
   const me = state.empires[ME], inc = G.income(state, ME);
@@ -658,6 +667,7 @@ function draw() {
   $('stock').innerHTML = Object.keys(G.NAMES).filter((k) => k !== 'tech').map((k) => `<div><dt>${stock(k)}${cap(G.NAMES[k])}</dt><dd>${num(me[k])} <small class="${inc[k] < 0 ? 'no' : ''}">${rate(inc[k])}</small></dd></div>`).join('')
     + `<div><dt>${stock('happy')}Happiness</dt><dd class="${mood.now < 50 ? 'no' : ''}">${Math.round(mood.now)}% <small>${trend(mood.now, mood.goal)}</small></dd></div>`
     + `<div><dt>${stock('tech')}Technology</dt><dd>Level ${G.techLevel(state, ME)} <small>${next === null ? 'highest' : `${num(me.tech)} of ${next}`}</small></dd></div>`;
+  $('goal').innerHTML = goalLine();
   $('fleets-button').setAttribute('aria-pressed', listing);
   $('day').textContent = `${when(state.day)}, month ${(state.day % G.YEAR) * (12 / G.YEAR) + 1}`;
   $('events-button').textContent = state.event ? 'Events (1)' : 'Events';
@@ -740,7 +750,7 @@ function frame(now) {
   }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const before = state.day;
+  const before = state.day, target = state.goal, threats = incoming(state).length;
   const anchor = targetPos().clone();
   if (playing && !state.over) {
     partial += dt * speed;
@@ -753,6 +763,8 @@ function frame(now) {
   } else if (!playing) partial += dt; // the title screen's planets drift, but no days pass
   const day = state.day + partial;
   if (state.day !== before) {
+    if (incoming(state).length > threats) { speed = Math.min(speed, 1); if (!order) hint('An enemy fleet is on its way', 5000); } // time to react
+    else if (state.goal > target && !order) hint(state.log.find((l) => l.text.startsWith('Goal'))?.text ?? '', 5000);
     draw();
     if (state.event?.day > before && !document.querySelector('dialog[open]')) pause('events');
     if (Math.floor(state.day / 10) !== Math.floor(before / 10)) save();

@@ -1,7 +1,7 @@
 // Events: something happens on the player's main world. Pure data and rules, no DOM.
 // An event takes effect at once and waits in s.event until the player has read it; s.past keeps the read ones.
 // shortcut: rivals get no events; give them some if the player's feel like a handicap
-import { PLAYER, YEAR, addPeople, note } from './game.js';
+import { PLAYER, TRUCE_DAYS, YEAR, addPeople, note } from './game.js';
 import { makeSpecies } from './species.js';
 import { roll } from './universe.js';
 
@@ -31,13 +31,16 @@ export const EVENTS = {
   strike: { title: () => 'General strike', text: (s, ev) => `The yards and offices of ${ev.world} stand empty. The workers want a share of what they build.`, effect: () => '−20% happiness on this world', start: (s) => calm(s, -20) },
   fever: { title: () => 'A new fever', text: (s, ev) => `An unknown illness moves from city to city on ${ev.world}.`, effect: () => '5% of its people die', start: (s) => { seat(s).pop *= 0.95; } },
   caravan: { title: () => 'A trading fleet', text: (s, ev) => `Merchants from beyond the map have stopped over ${ev.world} for a few days.`, effect: () => '+60 credits', start: (s) => add(s, 'credits', 60) },
+  arming: { title: () => 'The rivals are arming', text: () => `Traders report full shipyards on enemy worlds. The peace will hold until year ${TRUCE_DAYS / YEAR}, and then they will come.`, effect: () => '+60 resources to arm your own worlds', when: () => false, start: (s) => add(s, 'ore', 60) },
 };
 
 /** Called every step: starts the next event when its time has come. The first is always the arrival of a new species. */
 export function turn(s) {
-  if (s.event || s.day < s.nextEvent || !seat(s)) return;
+  const warn = !s.warned && s.past.length > 0 && s.day >= TRUCE_DAYS - 10 * YEAR;
+  if (s.event || !(warn || s.day >= s.nextEvent) || !seat(s)) return;
+  s.warned ||= warn;
   const fit = Object.keys(EVENTS).filter((k) => k !== s.past[0]?.kind && (EVENTS[k].when?.(s) ?? true));
-  const kind = s.past.length ? fit[Math.floor(roll(s) * fit.length)] : 'refugees';
+  const kind = warn ? 'arming' : s.past.length ? fit[Math.floor(roll(s) * fit.length)] : 'refugees';
   const ev = { kind, day: s.day, world: seat(s).name };
   EVENTS[kind].start(s, ev);
   s.event = ev;

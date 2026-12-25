@@ -3,6 +3,7 @@
 import { STAR_CLASSES, TYPES, dist, makeUniverse, orbitAngle, roll } from './universe.js';
 import { HUMANS, STATS, blend, makeSpecies, modsOf } from './species.js';
 import { turn } from './events.js';
+import { advance, catchUp } from './goals.js';
 
 export const PLAYER = 0;
 export const MAX_LEVEL = 3;
@@ -14,7 +15,10 @@ export function span(n) {
   return n === YEAR ? '1 year' : `${Math.round((n / YEAR) * 10) / 10} years`;
 }
 const FLEET_SPEED = 2; // map units per day
-const TRUCE_DAYS = 240; // rivals leave the player alone this long
+export const TRUCE_DAYS = 240; // rivals leave the player alone this long
+const RAID_PAUSE = 12 * YEAR; // longest quiet time between two attacks, when a rival has the ships
+/** Most warships a rival sends against the player at once: few at first, more every year. */
+const waveSize = (s) => Math.floor(4 + (s.day - TRUCE_DAYS) / 8);
 export const TAPS = [ // yield and wear, as multiples of the star's own
   { name: 'Off', pay: 0, wear: 0 },
   { name: 'Low', pay: 1, wear: 1 },
@@ -130,6 +134,10 @@ export function migrate(s) {
   s.event ??= null; // waiting for a decision
   s.nextEvent ??= s.day + 5 * YEAR;
   s.past ??= []; // decided events, newest first
+  s.warned ??= s.day > TRUCE_DAYS; // told that the rivals are arming
+  s.nextRaid ??= Math.max(s.day, TRUCE_DAYS); // from then on a rival attacks the player even against the odds
+  s.repelled ??= 0; // attacks beaten off
+  s.taken ??= 0; // enemy worlds taken by the player
   for (const star of s.stars) {
     // tapper: who set the tap. flare: coming eruption { at, angle }. died: day of the nova. rally: where new ships go.
     // seen: charted by the player (saves from before fog stay fully charted). find: what was discovered here. plunder: the player's stance toward worlds taken here.
@@ -153,6 +161,7 @@ export function migrate(s) {
     f.id ??= s.nextFleet++;
     f.start ??= place(s.stars[f.from]);
   }
+  if (s.goal === undefined) catchUp(s);
   return s;
 }
 const place = ({ x, y, z }) => ({ x, y, z });
@@ -549,6 +558,7 @@ function fight(s, star, aim) {
   if (target.def > 0) return;
   const loser = target.owner, loot = Math.round(20 * target.level + 10 * target.buildings.length + 5 * target.pop);
   claim(target, e);
+  if (e === PLAYER) s.taken++;
   if (e === PLAYER && star.plunder) {
     // Plunder: a lump now, and a stripped world.
     Object.assign(target, { pop: target.pop * 0.5, buildings: [], lv: {} });
@@ -571,6 +581,15 @@ function rivalTaps(s, e) {
   for (const star of s.stars) if (!canTap(star, e)) {
     setTap(star, desperate && star.stability > 2 ? 2 : star.stability > 60 ? 1 : 0, e);
   }
+}
+
+/** A rival sends warships. Attacks on the player are limited in size and seen from afar. */
+function attack(s, from, to, ships, e) {
+  const onPlayer = holds(to, PLAYER);
+  if (onPlayer) ships = { war: Math.min(ships.war, waveSize(s)), siege: Math.min(ships.siege ?? 0, Math.floor(waveSize(s) / 4)) };
+  if (sendFleet(s, from, to, ships, e) || !onPlayer) return;
+  s.nextRaid = s.day + RAID_PAUSE;
+  note(s, to, `${s.empires[e].name} send ${count({ ...noShips(), ...ships })} warships to ${to.name}. They arrive in ${span(s.fleets.at(-1).arrives - s.day)}`);
 }
 
 function rivalTurn(s, e) {
@@ -616,6 +635,11 @@ function rivalTurn(s, e) {
     buildShips(s, yard, e, 'war', Math.min(afford, QUEUE_MAX - yard.queue.length));
   }
 
+  // Attacks on the player never stop for long once the peace is over; the first ones are small.
+  if (s.day >= s.nextRaid && !calm) {
+    const from = [...s.stars].sort((a, b) => b.ships[e].war - a.ships[e].war)[0], to = nearest(from, s.stars.filter((st) => holds(st, PLAYER)));
+    if (from.ships[e].war > 3 && to) return attack(s, from, to, { war: from.ships[e].war - 1 }, e);
+  }
   for (const from of s.stars) {
     const { war, siege } = from.ships[e];
     if (war < 3) continue;
@@ -625,7 +649,7 @@ function rivalTurn(s, e) {
     // Empty systems close by come first; those are the colony ships' work.
     if (target && !goals.some((st) => dist(from, st) < dist(from, target))) {
       const need = Math.max(2, Math.ceil(strength(target) * 1.8));
-      sendFleet(s, from, target, { war: Math.min(war - 1, need), siege, colony: 0 }, e);
+      attack(s, from, target, { war: Math.min(war - 1, need), siege }, e);
       return;
     }
   }
@@ -648,6 +672,7 @@ export function tick(s) {
   s.fleets = s.fleets.filter((f) => {
     if (f.arrives > s.day) return true;
     for (const k in SHIPS) s.stars[f.to].ships[f.owner][k] += f.ships[k];
+    if (f.owner !== PLAYER && armed(f.ships) && holds(s.stars[f.to], PLAYER)) s.stars[f.to].raid = true;
     if (f.owner === PLAYER) { if (!f.quiet) note(s, s.stars[f.to], `Fleet of ${count(f.ships)} reached ${s.stars[f.to].name}`); discover(s, s.stars[f.to]); }
     else if (holds(s.stars[f.to], PLAYER)) note(s, s.stars[f.to], `${s.empires[f.owner].name} fleet of ${count(f.ships)} at ${s.stars[f.to].name}`);
     return false;
@@ -656,11 +681,16 @@ export function tick(s) {
   for (const star of s.stars) {
     construct(s, star);
     fight(s, star, aim);
+    if (star.raid && (!holds(star, PLAYER) || !star.ships.some((ships, e) => e !== PLAYER && armed(ships)))) {
+      star.raid = false;
+      if (holds(star, PLAYER)) { s.repelled++; note(s, star, `The attack on ${star.name} was beaten off`); }
+    }
     age(s, star);
   }
   for (let e = 1; e < s.empires.length; e++) if ((s.day + e * 4) % 10 === 0) rivalTurn(s, e);
 
   turn(s);
+  advance(s);
   chart(s);
   const alive = s.empires.map((_, e) => s.stars.some((st) => holds(st, e)));
   if (!alive[PLAYER]) s.over = 'lost';

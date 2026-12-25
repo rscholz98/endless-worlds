@@ -45,6 +45,12 @@ button:disabled small:not(.no) { color: var(--dim); }
 #stock small.no { color: var(--bad); }
 #clock { display: flex; gap: 6px; align-items: center; }
 #day { margin-right: 10px; font-variant-numeric: tabular-nums; }
+/* One line of fixed height, so nothing moves when an attack is announced. */
+#goal { order: 4; flex-basis: 100%; min-width: 0; height: 30px; display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); margin-bottom: -7px; }
+#goal p { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+#goal p > * { flex: none; }
+#goal small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#goal .attack { padding: 1px 10px; border-color: var(--bad); color: var(--bad); white-space: nowrap; }
 #bar .waiting { background: var(--hot); border-color: var(--hot); color: var(--hot-ink); }
 
 /* ---- stocks: one icon and colour each ---- */
@@ -271,6 +277,10 @@ body.titled :is(#bar, #panel, #log, #labels, #manage), body:not(.titled) #title 
   .picks .cost + .cost { margin-left: 2px; }
   #panel { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 40dvh; }
   #log { display: none; }
+  #goal { height: 62px; flex-direction: column; align-items: stretch; gap: 2px; }
+  #goal p { flex: none; flex-wrap: wrap; gap: 0 8px; padding-top: 3px; }
+  #goal small { flex: 1 0 100%; order: 1; }
+  #goal:has(.attack) small { display: none; }
   #stock { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; }
   #stock .res { display: none; }
   #stock dd { font-size: 15px; white-space: nowrap; }

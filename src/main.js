@@ -220,6 +220,9 @@ const chosenShips = () => Object.fromEntries(Object.entries(star().ships[ME]).ma
 const actions = {
   new: () => { begin(G.newGame(Math.floor(Math.random() * 2 ** 31))); play(); },
   continue: () => play(),
+  menu: () => { resumed = speed; speed = 0; $('menu').showModal(); draw(); },
+  resume: () => $('menu').close(),
+  quit: () => { $('menu').close(); save(); showTitle(); },
   view: () => { endOrder(); listing = false; if (!inGalaxy) setView(true); else if (star().seen) openStar(starId); else hint(UNCHARTED); },
   fleets: () => { endOrder(); listing = !listing; $('panel').scrollTop = 0; draw(); },
   speed: (d) => { speed = Number(d.n); draw(); },
@@ -245,6 +248,8 @@ const actions = {
   confirm: confirmOrder,
   cancel: () => { endOrder(); draw(); },
 };
+let resumed = 1; // the speed to go back to when the menu closes, by button or by Esc
+$('menu').addEventListener('close', () => { speed = resumed; draw(); });
 $('panel').addEventListener('input', (e) => {
   const { n } = e.target.dataset;
   picked[n] = Number(e.target.value);
@@ -257,6 +262,7 @@ const nameOf = (s) => (s.seen ? s.name : 'an uncharted star');
 
 function play() {
   playing = true;
+  partial = 0; // the title's drift is not game time, or Continue would play it all at once
   document.body.classList.remove('titled');
   speed = 1;
   for (const k of Object.keys(G.SHIPS)) new Image().src = `art/${k}.webp`; // warm the menu pictures
@@ -270,9 +276,11 @@ document.addEventListener('click', (e) => {
   if (b && b.tagName === 'BUTTON') actions[b.dataset.act](b.dataset);
 });
 addEventListener('keydown', (e) => {
-  if (!playing) return;
-  if (e.key === 'Escape') {
-    if (order) actions.cancel(); else if (listing) actions.fleets(); else if (!inGalaxy) back();
+  if (!playing || $('menu').open) return; // the open menu closes itself on Esc
+  if (e.key === 'Escape' && !e.repeat) {
+    e.preventDefault(); // or the same key press would close the menu it opens
+    if (order) actions.cancel(); else if (listing) actions.fleets(); else if (inGalaxy) openStar(system.star.id);
+    else if (selected !== null || cluster !== null) back(); else actions.menu();
   }
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); actions.speed({ n: speed ? 0 : 1 }); }
   if (e.key === 'm') actions.view();
@@ -716,15 +724,22 @@ function frame(now) {
   composer.render(dt);
 }
 
-const saved = load();
-$('continue').hidden = !saved || !!saved.over;
-begin(saved && !saved.over ? saved : G.newGame(Math.floor(Math.random() * 2 ** 31)));
-// Title: low over the sun, the rest is dark.
-{
+/** The title screen: low over the home sun, the rest is dark. */
+function showTitle() {
+  endOrder();
+  listing = false;
+  if (playing) openStar(state.homes[ME]); // at start-up it is open already
+  playing = false;
+  document.body.classList.add('titled');
+  $('continue').hidden = !!state.over;
   const r = star().radius;
   controls.target.set(-r * 1.1, r * 0.2, 0);
   camera.position.set(-r * 1.4, r * 0.7, r * 4.6);
 }
+const saved = load(), resumable = saved && !saved.over;
+begin(resumable ? saved : G.newGame(Math.floor(Math.random() * 2 ** 31)));
+showTitle();
+$('continue').hidden = !resumable;
 requestAnimationFrame(frame);
 
 // For the browser console and screenshots.

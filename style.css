@@ -146,6 +146,14 @@ body.managing :is(#panel, #log, #labels) { display: none; }
 #log li:first-child { color: var(--ink); }
 #hint { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); background: #050608e6; border: 1px solid var(--hot); padding: 9px 16px; }
 
+#menu { margin: auto; width: 300px; background: var(--pane); color: var(--ink); border: 1px solid var(--line); padding: 22px 24px; }
+#menu::backdrop { background: #0009; }
+#menu h2 { font-size: 30px; font-weight: 400; margin-bottom: 14px; }
+#menu button { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding: 10px 14px; margin-top: 8px; text-align: left; }
+#menu small, #menu dl { color: var(--dim); }
+#menu dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 20px 0 0; font-size: 13px; }
+#menu dt { color: var(--ink); }
+
 #title { position: fixed; left: clamp(24px, 8vw, 130px); bottom: 14vh; max-width: 400px; }
 #title h1 { font-size: clamp(64px, 11vw, 150px); font-weight: 300; line-height: .95; letter-spacing: -.03em; margin-left: -.05em; }
 #title p { margin: 14px 0 24px; font-size: 17px; }

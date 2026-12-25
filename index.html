@@ -20,6 +20,7 @@
   <div id="labels"></div>
 
   <header id="bar">
+    <button data-act="menu" type="button">Menu</button>
     <button data-act="view" id="view-button" type="button">Star map</button>
     <button data-act="fleets" id="fleets-button" type="button" aria-pressed="false">Fleets</button>
     <dl id="stock"></dl>
@@ -34,6 +35,13 @@
   <section id="manage" aria-label="World management" hidden></section>
   <ol id="log" aria-live="polite"></ol>
   <div id="hint" role="status" hidden></div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Paused</h2>
+    <button data-act="resume" type="button">Resume<small>Esc</small></button>
+    <button data-act="quit" type="button">Save and quit to title</button>
+    <dl><dt>Esc</dt><dd>Back one step</dd><dt>Space</dt><dd>Pause or run time</dd><dt>M</dt><dd>Star map</dd><dt>F</dt><dd>Fleets</dd></dl>
+  </dialog>
 
   <main id="title">
     <h1>Worlds</h1>

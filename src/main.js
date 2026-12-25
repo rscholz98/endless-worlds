@@ -336,22 +336,9 @@ const { span } = G;
 const when = (day) => `Year ${Math.floor(day / G.YEAR)}`;
 const fleetText = (ships) => list(Object.entries(ships).filter(([, n]) => n).map(([k, n]) => `${n} ${G.SHIPS[k].name.toLowerCase()}${n === 1 ? '' : 's'}`));
 const art = (name) => `<img src="art/${name}.webp" alt="" width="960" height="540" decoding="sync">`;
-// One two-colour drawing per building: outline and tint in its own colour, class "a" in the second (style.css).
-const DRAWN = {
-  yard: '<path d="M7.500 11.500L4 15.500V20l4-2.500M16.500 11.500l3.500 4V20l-4-2.500"/><path d="M12 2c3.500 3 4.500 7 4.500 12v3.500h-9V14c0-5 1-9 4.500-12z"/><circle class="a" cx="12" cy="9.500" r="1.700"/><path class="a" d="M10 19.500h4L12 23z"/>',
-  mine: '<path d="M11 8.500h2.400V21.500H11z"/><path class="a" d="M2.500 10.500C6 4 18 4 21.500 10.500 17 7.800 7 7.800 2.500 10.500z"/>',
-  trade: '<path d="M3 10.500h18V20H3z"/><path d="M9 10.500V20M15 10.500V20"/><path class="a" d="M4 6h12.500V3.500L21 7l-4.500 1.500H4z"/>',
-  drill: '<path d="M5.500 3h13v5h-13z"/><path d="M7.500 8h9L12 22z"/><path class="a" d="M8.500 11h7l-.8 2.500H9.300zM10 15.700h4l-.7 2.300h-2.600z"/>',
-  factory: '<path d="M2.500 21V11l5.500 3.500V11l5.500 3.500V4h4.500l1.500 17z"/><path class="a" d="M5.500 17h2v1.800h-2zM10 17h2v1.800h-2zM14.500 17h2v1.800h-2z"/>',
-  farm: '<path d="M12 13.500c0-5 3.500-8.500 9-8.500 0 5.500-3.500 8.500-9 8.500z"/><path d="M12 16.500c0-3.800-3-6.500-8-6.500 0 4 3 6.500 8 6.500z"/><path d="M12 21V12"/><path class="a" d="M4.500 20.500h15v1.500h-15z"/>',
-  lab: '<path d="M9 3h6M10 3v6.500L4.500 19a1.500 1.500 0 0 0 1.300 2.500h12.400a1.500 1.500 0 0 0 1.300-2.500L14 9.500V3"/><path class="a" d="M8 15.500h8l2.200 4H5.800z"/>',
-  temple: '<path d="M12 2l4 7-1.500 10.500h-5L8 9z"/><path d="M4.500 19.500h15V22h-15z"/><path class="a" d="M12 6l1.700 3.200L12 14l-1.700-4.800z"/>',
-  grid: '<circle cx="12" cy="12" r="8"/><path d="M12 1.500V7m0 10v5.500M1.500 12H7m10 0h5.500"/><circle class="a" cx="12" cy="12" r="2.600"/>',
-  shield: '<path d="M12 2.500l8 3v6c0 5-3.500 8.500-8 10.500-4.500-2-8-5.500-8-10.500v-6z"/><path class="a" d="M12 7l1.400 3.200 3.400.3-2.600 2.200.8 3.400-3-1.800-3 1.800.8-3.400-2.600-2.200 3.400-.3z"/>',
-};
-// A category is shown by its best-known building.
+// Every building has its own emblem in art/, ringed in its category's colour. A category shows its best-known building.
 const FACE = { defence: 'shield', production: 'factory', food: 'farm', ideology: 'temple', research: 'lab' };
-const icon = (cat, id = FACE[cat]) => `<i class="ico ${id}">${svg(DRAWN[id])}</i>`;
+const icon = (cat, id = FACE[cat]) => `<img class="ico ${cat}" src="art/${id}.webp" alt="" width="176" height="176" decoding="sync">`;
 const chip = (e) => (e === null ? '' : `<i class="chip" style="background:${state.empires[e].color}"></i>`);
 /** A picture row that is one button: title, what it does, the terms, and why not if it is refused. */
 const opt = (name, n, picture, title, does, terms, problem) =>
